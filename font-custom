@@ -22,15 +22,27 @@ PRESETS = {
         sources=('~/Library/Fonts', '/Library/Fonts', '~/.local/share/fonts', '/usr/share/fonts/OTF'),
         # macOS renders Light too thin, so it gets heavier defaults than WSLg.
         normal='Regular' if MAC else 'Light', bold='SemiBold' if MAC else 'Medium'),
-    # Iosevka's Extended width: 600/1000 advance, IoskeleyMono's cell width,
-    # with every cv/ss/ligation feature of the stock release.
+    # Any Iosevka release (--variant Fixed, Term, SS08, ...) at either width;
+    # Extended (600/1000 advance, IoskeleyMono's cell width) by default. The
+    # stock release keeps every cv/ss/ligation feature. File names, sources and
+    # family come from iosevka().
     'iosevka': dict(
-        family='Iosevka Custom',
-        file='Iosevka-Extended{}.ttf', regular='',
         weights=('Thin', 'ExtraLight', 'Light', 'Regular', 'Medium', 'SemiBold', 'Bold', 'ExtraBold', 'Heavy'),
-        sources=('~/Downloads/PkgTTF-Iosevka-*.zip', '~/Downloads/PkgTTF-Iosevka-*/'),
         normal='Light', bold='Medium'),
 }
+WIDTHS = ('normal', 'extended')
+
+
+def iosevka(preset, variant, width):
+    """The iosevka preset for one release (PkgTTF-Iosevka<variant>-<ver>.zip,
+    holding Iosevka<variant>-[Extended]<weight>[Italic].ttf) and width."""
+    extended = width == 'extended'
+    stem = 'Iosevka' + variant
+    return dict(preset,
+                family=' '.join(filter(None, ('IosevkaExtended' if extended else 'IosevkaCustom', variant))),
+                file=f'{stem}-Extended{{}}.ttf' if extended else f'{stem}-{{}}.ttf',
+                regular='' if extended else 'Regular',
+                sources=(f'~/Downloads/PkgTTF-{stem}-*.zip', f'~/Downloads/PkgTTF-{stem}-*/'))
 # Name IDs this script rewrites or drops: family, style, unique ID, full name,
 # PostScript name, typographic family/style, WWS family/style.
 NAME_IDS = (1, 2, 3, 4, 6, 16, 17, 21, 22)
@@ -83,6 +95,9 @@ def build(font, family, bold, italic, origin):
         name.setName(value, name_id, 1, 0, 0)
     os2 = font['OS/2']
     os2.usWeightClass = 700 if bold else 400
+    # The family has one width, so it is normal within it. Left at Extended's 7,
+    # Windows listed the faces as "Extended ..." under a family without the word.
+    os2.usWidthClass = 5
     # fsSelection: bit 0 italic, 5 bold, 6 regular, 9 oblique.
     os2.fsSelection &= ~(1 << 0 | 1 << 5 | 1 << 6 | 1 << 9)
     os2.fsSelection |= (1 << 0 if italic else 0) | (1 << 5 if bold else 0)
@@ -103,13 +118,21 @@ def main():
     parser.add_argument('preset', choices=PRESETS)
     parser.add_argument('--normal', help='weight for normal text (default: per preset)')
     parser.add_argument('--bold', help='weight for bold text (default: per preset)')
-    parser.add_argument('--family', help='family name (default: per preset, e.g. "Hasklug Custom")')
+    parser.add_argument('--variant', help='iosevka: release variant as in its zip name, e.g. Fixed, Term, SS08 '
+                                          '(default: plain Iosevka)')
+    parser.add_argument('--width', choices=WIDTHS, help='iosevka: width (default: extended)')
+    parser.add_argument('--family', help='family name (default: per preset, e.g. "Hasklug Custom", '
+                                         '"IosevkaExtended Fixed")')
     parser.add_argument('--source', help='directory or release zip with the font files (default: per preset)')
     parser.add_argument('--out', help='output directory (default: ~/Library/Fonts on macOS, '
-                                      'else ~/.local/share/fonts/<preset>-custom)')
+                                      'else ~/.local/share/fonts/<family, lowercase, dashed>)')
     args = parser.parse_args()
 
     preset = PRESETS[args.preset]
+    if args.preset == 'iosevka':
+        preset = iosevka(preset, args.variant or '', args.width or 'extended')
+    elif args.variant or args.width:
+        parser.error('--variant and --width are for iosevka only')
     normal, bold = args.normal or preset['normal'], args.bold or preset['bold']
     for weight in (normal, bold):
         if weight not in preset['weights']:
@@ -117,7 +140,7 @@ def main():
     family = args.family or preset['family']
     source = find_source(preset, args.source, normal)
     out = Path(os.path.expanduser(args.out or ('~/Library/Fonts' if MAC
-                                               else f'~/.local/share/fonts/{args.preset}-custom')))
+                                               else '~/.local/share/fonts/' + family.lower().replace(' ', '-'))))
     out.mkdir(parents=True, exist_ok=True)
     for is_bold in (False, True):
         for italic in (False, True):
