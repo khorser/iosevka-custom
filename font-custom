@@ -1,0 +1,133 @@
+#!/usr/bin/env -S pixi exec --spec fonttools --spec python python
+"""Build a "<Font> Custom" family: two chosen weights of a monospace font
+renamed into one Regular/Italic/Bold/Bold Italic family, so a GUI that asks for
+bold (weight 700) gets the chosen bold weight and no style name needs more than
+weight and slant. See :help local-gui-font."""
+import argparse
+import glob
+import io
+import os
+import sys
+import zipfile
+from pathlib import Path
+
+from fontTools.ttLib import TTFont
+
+MAC = sys.platform == 'darwin'
+PRESETS = {
+    'hasklug': dict(
+        family='Hasklug Custom',
+        file='HasklugNerdFontMono-{}.otf', regular='Regular',
+        weights=('ExtraLight', 'Light', 'Regular', 'Medium', 'SemiBold', 'Bold', 'Black'),
+        sources=('~/Library/Fonts', '/Library/Fonts', '~/.local/share/fonts', '/usr/share/fonts/OTF'),
+        # macOS renders Light too thin, so it gets heavier defaults than WSLg.
+        normal='Regular' if MAC else 'Light', bold='SemiBold' if MAC else 'Medium'),
+    # Iosevka's Extended width: 600/1000 advance, IoskeleyMono's cell width,
+    # with every cv/ss/ligation feature of the stock release.
+    'iosevka': dict(
+        family='Iosevka Custom',
+        file='Iosevka-Extended{}.ttf', regular='',
+        weights=('Thin', 'ExtraLight', 'Light', 'Regular', 'Medium', 'SemiBold', 'Bold', 'ExtraBold', 'Heavy'),
+        sources=('~/Downloads/PkgTTF-Iosevka-*.zip', '~/Downloads/PkgTTF-Iosevka-*/'),
+        normal='Light', bold='Medium'),
+}
+# Name IDs this script rewrites or drops: family, style, unique ID, full name,
+# PostScript name, typographic family/style, WWS family/style.
+NAME_IDS = (1, 2, 3, 4, 6, 16, 17, 21, 22)
+
+
+class Source:
+    """A directory of font files, or a release zip holding them."""
+
+    def __init__(self, path):
+        self.path = path
+        self.zip = zipfile.ZipFile(path) if path.is_file() else None
+        self.names = {Path(n).name: n for n in self.zip.namelist()} if self.zip else None
+
+    def has(self, name):
+        return name in self.names if self.zip else (self.path / name).is_file()
+
+    def open(self, name):
+        return TTFont(io.BytesIO(self.zip.read(self.names[name])) if self.zip else self.path / name)
+
+
+def file_name(preset, weight, italic):
+    style = ('' if weight == 'Regular' else weight) + ('Italic' if italic else '')
+    return preset['file'].format(style or preset['regular'])
+
+
+def find_source(preset, given, normal):
+    """The newest candidate (directory or zip) holding the normal weight."""
+    patterns = [given] if given else preset['sources']
+    candidates = sorted((Path(p) for pattern in patterns
+                         for p in glob.glob(os.path.expanduser(pattern))),
+                        key=lambda p: p.stat().st_mtime, reverse=True)
+    wanted = file_name(preset, normal, False)
+    for path in candidates:
+        source = Source(path)
+        if source.has(wanted):
+            return source
+    sys.exit(f'{wanted} not found in: ' + ', '.join(patterns))
+
+
+def build(font, family, bold, italic, origin):
+    style = ' '.join(filter(None, ('Bold' if bold else '', 'Italic' if italic else ''))) or 'Regular'
+    postscript = family.replace(' ', '') + '-' + style.replace(' ', '')
+    full = f'{family} {style}' if style != 'Regular' else family
+    name = font['name']
+    for name_id in NAME_IDS:
+        name.removeNames(nameID=name_id)
+    for name_id, value in ((1, family), (2, style), (4, full), (6, postscript),
+                           (3, f'{postscript};{origin}')):
+        name.setName(value, name_id, 3, 1, 0x409)
+        name.setName(value, name_id, 1, 0, 0)
+    os2 = font['OS/2']
+    os2.usWeightClass = 700 if bold else 400
+    # fsSelection: bit 0 italic, 5 bold, 6 regular, 9 oblique.
+    os2.fsSelection &= ~(1 << 0 | 1 << 5 | 1 << 6 | 1 << 9)
+    os2.fsSelection |= (1 << 0 if italic else 0) | (1 << 5 if bold else 0)
+    if not (bold or italic):
+        os2.fsSelection |= 1 << 6
+    font['head'].macStyle = (1 if bold else 0) | (2 if italic else 0)
+    if 'CFF ' in font:
+        cff = font['CFF '].cff
+        top = cff.topDictIndex[0]
+        cff.fontNames = [postscript]
+        top.FamilyName, top.FullName = family, full
+        top.Weight = 'Bold' if bold else 'Regular'
+    return postscript
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('preset', choices=PRESETS)
+    parser.add_argument('--normal', help='weight for normal text (default: per preset)')
+    parser.add_argument('--bold', help='weight for bold text (default: per preset)')
+    parser.add_argument('--family', help='family name (default: per preset, e.g. "Hasklug Custom")')
+    parser.add_argument('--source', help='directory or release zip with the font files (default: per preset)')
+    parser.add_argument('--out', help='output directory (default: ~/Library/Fonts on macOS, '
+                                      'else ~/.local/share/fonts/<preset>-custom)')
+    args = parser.parse_args()
+
+    preset = PRESETS[args.preset]
+    normal, bold = args.normal or preset['normal'], args.bold or preset['bold']
+    for weight in (normal, bold):
+        if weight not in preset['weights']:
+            parser.error(f'{weight}: not one of ' + ', '.join(preset['weights']))
+    family = args.family or preset['family']
+    source = find_source(preset, args.source, normal)
+    out = Path(os.path.expanduser(args.out or ('~/Library/Fonts' if MAC
+                                               else f'~/.local/share/fonts/{args.preset}-custom')))
+    out.mkdir(parents=True, exist_ok=True)
+    for is_bold in (False, True):
+        for italic in (False, True):
+            name = file_name(preset, bold if is_bold else normal, italic)
+            font = source.open(name)
+            postscript = build(font, family, is_bold, italic, Path(name).stem)
+            target = out / (postscript + Path(name).suffix)
+            font.save(target)
+            print(f'{source.path.name}/{name} -> {target}')
+
+
+if __name__ == '__main__':
+    main()
