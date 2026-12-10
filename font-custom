@@ -14,18 +14,21 @@ from pathlib import Path
 from fontTools.ttLib import TTFont
 
 MAC = sys.platform == 'darwin'
+# Where installed fonts live; a source may be any of these.
+FONT_DIRS = ('~/Library/Fonts', '/Library/Fonts', '~/.local/share/fonts')
 PRESETS = {
     'hasklug': dict(
         family='Hasklug Custom',
         file='HasklugNerdFontMono-{}.otf', regular='Regular',
         weights=('ExtraLight', 'Light', 'Regular', 'Medium', 'SemiBold', 'Bold', 'Black'),
-        sources=('~/Library/Fonts', '/Library/Fonts', '~/.local/share/fonts', '/usr/share/fonts/OTF'),
+        sources=FONT_DIRS + ('/usr/share/fonts/OTF',),
         # macOS renders Light too thin, so it gets heavier defaults than WSLg.
         normal='Regular' if MAC else 'Light', bold='SemiBold' if MAC else 'Medium'),
     # Any Iosevka release (--variant Fixed, Term, SS08, ...) at either width;
     # Extended (600/1000 advance, IoskeleyMono's cell width) by default. The
-    # stock release keeps every cv/ss/ligation feature. File names, sources and
-    # family come from iosevka().
+    # stock release keeps every cv/ss/ligation feature. --nerd takes the Nerd
+    # Fonts build (Iosevka<variant>NerdFontMono-*.ttf) in normal width instead.
+    # File names, sources and family come from iosevka().
     'iosevka': dict(
         weights=('Thin', 'ExtraLight', 'Light', 'Regular', 'Medium', 'SemiBold', 'Bold', 'ExtraBold', 'Heavy'),
         normal='Light', bold='Medium'),
@@ -33,16 +36,26 @@ PRESETS = {
 WIDTHS = ('normal', 'extended')
 
 
-def iosevka(preset, variant, width):
-    """The iosevka preset for one release (PkgTTF-Iosevka<variant>-<ver>.zip,
-    holding Iosevka<variant>-[Extended]<weight>[Italic].ttf) and width."""
+def iosevka(preset, variant, width, nerd):
+    """The iosevka preset for one release and width: stock
+    (PkgTTF-Iosevka<variant>-<ver>.zip, holding
+    Iosevka<variant>-[Extended]<weight>[Italic].ttf) or, with nerd, Nerd Fonts
+    (Iosevka<variant>.zip, holding Iosevka<variant>NerdFontMono-<weight>[Italic].ttf).
+    Installed copies of the same files serve as well."""
     extended = width == 'extended'
-    stem = 'Iosevka' + variant
+    if nerd:
+        stem = f'Iosevka{variant}NerdFontMono'
+        family = ('IosevkaCustom', variant, 'NFM')
+        downloads = (f'~/Downloads/Iosevka{variant}.zip', f'~/Downloads/Iosevka{variant}/')
+    else:
+        stem = 'Iosevka' + variant
+        family = ('IosevkaExtended' if extended else 'IosevkaCustom', variant)
+        downloads = (f'~/Downloads/PkgTTF-{stem}-*.zip', f'~/Downloads/PkgTTF-{stem}-*/')
     return dict(preset,
-                family=' '.join(filter(None, ('IosevkaExtended' if extended else 'IosevkaCustom', variant))),
+                family=' '.join(filter(None, family)),
                 file=f'{stem}-Extended{{}}.ttf' if extended else f'{stem}-{{}}.ttf',
                 regular='' if extended else 'Regular',
-                sources=(f'~/Downloads/PkgTTF-{stem}-*.zip', f'~/Downloads/PkgTTF-{stem}-*/'))
+                sources=downloads + FONT_DIRS + ('/usr/share/fonts/TTF',))
 # Name IDs this script rewrites or drops: family, style, unique ID, full name,
 # PostScript name, typographic family/style, WWS family/style.
 NAME_IDS = (1, 2, 3, 4, 6, 16, 17, 21, 22)
@@ -63,28 +76,49 @@ class Source:
         return TTFont(io.BytesIO(self.zip.read(self.names[name])) if self.zip else self.path / name)
 
 
+def is_build(font):
+    """Whether font-custom wrote this font: build() sets its unique ID to
+    "<PostScript name>;<origin>". Such a file can share its name with a stock
+    face (IosevkaTerm-Regular.ttf) while holding another weight."""
+    name = font['name']
+    unique, postscript = name.getDebugName(3), name.getDebugName(6)
+    return bool(unique and postscript and unique.startswith(postscript + ';'))
+
+
 def file_name(preset, weight, italic):
     style = ('' if weight == 'Regular' else weight) + ('Italic' if italic else '')
     return preset['file'].format(style or preset['regular'])
 
 
-def find_source(preset, given, normal):
-    """The newest candidate (directory or zip) holding the normal weight."""
+def find_source(preset, given, wanted):
+    """The newest candidate (directory or zip) holding every wanted file, none
+    of them an earlier font-custom build."""
     patterns = [given] if given else preset['sources']
     candidates = sorted((Path(p) for pattern in patterns
                          for p in glob.glob(os.path.expanduser(pattern))),
                         key=lambda p: p.stat().st_mtime, reverse=True)
-    wanted = file_name(preset, normal, False)
+    skipped = []
     for path in candidates:
         source = Source(path)
-        if source.has(wanted):
+        if not all(source.has(name) for name in wanted):
+            continue
+        builds = [name for name in wanted if is_build(source.open(name))]
+        if not builds:
             return source
-    sys.exit(f'{wanted} not found in: ' + ', '.join(patterns))
+        skipped += [str(path / name) for name in builds]
+    message = ', '.join(wanted) + ' not all found in: ' + ', '.join(patterns)
+    if skipped:
+        message += '\nskipped, as font-custom builds: ' + ', '.join(skipped)
+    sys.exit(message)
+
+
+def postscript_name(family, bold, italic):
+    style = ' '.join(filter(None, ('Bold' if bold else '', 'Italic' if italic else ''))) or 'Regular'
+    return style, family.replace(' ', '') + '-' + style.replace(' ', '')
 
 
 def build(font, family, bold, italic, origin):
-    style = ' '.join(filter(None, ('Bold' if bold else '', 'Italic' if italic else ''))) or 'Regular'
-    postscript = family.replace(' ', '') + '-' + style.replace(' ', '')
+    style, postscript = postscript_name(family, bold, italic)
     full = f'{family} {style}' if style != 'Regular' else family
     name = font['name']
     for name_id in NAME_IDS:
@@ -120,36 +154,50 @@ def main():
     parser.add_argument('--bold', help='weight for bold text (default: per preset)')
     parser.add_argument('--variant', help='iosevka: release variant as in its zip name, e.g. Fixed, Term, SS08 '
                                           '(default: plain Iosevka)')
-    parser.add_argument('--width', choices=WIDTHS, help='iosevka: width (default: extended)')
+    parser.add_argument('--width', choices=WIDTHS, help='iosevka: width (default: extended; normal with --nerd)')
+    parser.add_argument('--nerd', action='store_true',
+                        help='iosevka: the Nerd Fonts build, Iosevka<variant>NerdFontMono-*.ttf, from '
+                             'Iosevka<variant>.zip or installed fonts (normal width only)')
     parser.add_argument('--family', help='family name (default: per preset, e.g. "Hasklug Custom", '
-                                         '"IosevkaExtended Fixed")')
-    parser.add_argument('--source', help='directory or release zip with the font files (default: per preset)')
+                                         '"IosevkaExtended Fixed", "IosevkaCustom Term NFM")')
+    parser.add_argument('--source', help='directory or release zip with the font files (default: per preset: '
+                                         'the newest download or installed fonts)')
     parser.add_argument('--out', help='output directory (default: ~/Library/Fonts on macOS, '
                                       'else ~/.local/share/fonts/<family, lowercase, dashed>)')
     args = parser.parse_args()
 
     preset = PRESETS[args.preset]
     if args.preset == 'iosevka':
-        preset = iosevka(preset, args.variant or '', args.width or 'extended')
-    elif args.variant or args.width:
-        parser.error('--variant and --width are for iosevka only')
+        if args.nerd and args.width == 'extended':
+            parser.error('--nerd builds normal width only')
+        preset = iosevka(preset, args.variant or '', args.width or ('normal' if args.nerd else 'extended'),
+                         args.nerd)
+    elif args.variant or args.width or args.nerd:
+        parser.error('--variant, --width and --nerd are for iosevka only')
     normal, bold = args.normal or preset['normal'], args.bold or preset['bold']
     for weight in (normal, bold):
         if weight not in preset['weights']:
             parser.error(f'{weight}: not one of ' + ', '.join(preset['weights']))
     family = args.family or preset['family']
-    source = find_source(preset, args.source, normal)
     out = Path(os.path.expanduser(args.out or ('~/Library/Fonts' if MAC
                                                else '~/.local/share/fonts/' + family.lower().replace(' ', '-'))))
+    faces = [(file_name(preset, bold if is_bold else normal, italic), is_bold, italic)
+             for is_bold in (False, True) for italic in (False, True)]
+    source = find_source(preset, args.source, [name for name, _, _ in faces])
+    targets = [out / (postscript_name(family, is_bold, italic)[1] + Path(name).suffix)
+               for name, is_bold, italic in faces]
+    # A family named like an installed one (--family IosevkaTerm beside a stock
+    # IosevkaTerm) would overwrite its files; replace earlier builds only.
+    clashes = [str(t) for t in targets if t.exists() and not is_build(TTFont(t))]
+    if clashes:
+        sys.exit('not font-custom builds, so not overwritten: ' + ', '.join(clashes)
+                 + '\nchoose another --family or --out, or delete them')
     out.mkdir(parents=True, exist_ok=True)
-    for is_bold in (False, True):
-        for italic in (False, True):
-            name = file_name(preset, bold if is_bold else normal, italic)
-            font = source.open(name)
-            postscript = build(font, family, is_bold, italic, Path(name).stem)
-            target = out / (postscript + Path(name).suffix)
-            font.save(target)
-            print(f'{source.path.name}/{name} -> {target}')
+    for (name, is_bold, italic), target in zip(faces, targets):
+        font = source.open(name)
+        build(font, family, is_bold, italic, Path(name).stem)
+        font.save(target)
+        print(f'{source.path.name}/{name} -> {target}')
 
 
 if __name__ == '__main__':
