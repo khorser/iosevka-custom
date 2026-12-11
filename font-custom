@@ -1,8 +1,16 @@
 #!/usr/bin/env -S pixi exec --spec fonttools --spec python python
-"""Copy four font files into one family with only Regular, Italic, Bold and Bold
-Italic faces, so a GUI that asks for bold (weight 700) gets the chosen bold
-weight and no style name needs more than weight and slant. The files go to the
-current directory as <NAME without whitespace>-<Style>.ttf or .otf.
+"""Copy font files into a new family whose style names hold only weight and
+slant, all that some GUIs can ask for. The files go to the current directory as
+<family without spaces>-<Style>.ttf or .otf.
+
+Without --width, the four files become the Regular, Italic, Bold and Bold Italic
+faces of family NAME, so a GUI that asks for bold (weight 700) gets the chosen
+bold weight.
+
+With --width, the faces of that width keep their weights and become a family
+named after the original one: "Iosevka Light Extended" is then style Light of
+family IosevkaExtended. Files of other widths are skipped.
+
 See :help local-gui-font."""
 import argparse
 import io
@@ -16,10 +24,14 @@ from fontTools.ttLib import TTFont, TTLibError
 SLOTS = (('REGULAR', False, False), ('ITALIC', False, True),
          ('BOLD', True, False), ('BOLD_ITALIC', True, True))
 # Windows GDI cuts family names at 31 characters.
+GDI_LIMIT = 31
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,30}')
 # Name IDs this script rewrites or drops: family, style, unique ID, full name,
 # PostScript name, typographic family/style, WWS family/style.
 NAME_IDS = (1, 2, 3, 4, 6, 16, 17, 21, 22)
+# Iosevka's own short forms, for family names over the GDI limit.
+SHORT = {'thin': 'Th', 'extralight': 'XLt', 'light': 'Lt', 'semilight': 'SmLt', 'medium': 'Md',
+         'semibold': 'SmBd', 'extrabold': 'XBd', 'heavy': 'Hv', 'oblique': 'Obl'}
 
 
 def load(path):
@@ -87,6 +99,10 @@ def features(font):
             for record in font[tag].table.FeatureList.FeatureRecord}
 
 
+def warn(message):
+    print('warning: ' + message, file=sys.stderr)
+
+
 def check(fonts, paths):
     """Exit if the files cannot make one family in this order; warn where they
     can but would look or behave unevenly."""
@@ -101,9 +117,6 @@ def check(fonts, paths):
     if len(set(cells)) > 1:
         sys.exit('cell widths differ (1/1000 em): '
                  + ', '.join(f'{path} {width}' for path, width in zip(paths, cells)))
-
-    def warn(message):
-        print('warning: ' + message, file=sys.stderr)
 
     for upright, slanted in ((0, 1), (2, 3)):
         if weight(fonts[upright]) != weight(fonts[slanted]):
@@ -125,31 +138,47 @@ def check(fonts, paths):
                 warn(f'{path}: lacks OpenType features ' + ' '.join(sorted(missing)))
 
 
-def postscript_name(family, bold, italic):
-    style = ' '.join(filter(None, ('Bold' if bold else '', 'Italic' if italic else ''))) or 'Regular'
-    return style, family.replace(' ', '') + '-' + style.replace(' ', '')
+def postscript_name(family, style):
+    return family.replace(' ', '') + '-' + style.replace(' ', '')
 
 
-def build(font, family, bold, italic, origin):
-    style, postscript = postscript_name(family, bold, italic)
+def target(font, family, style):
+    return Path(postscript_name(family, style) + ('.otf' if 'CFF ' in font else '.ttf'))
+
+
+def rename(font, family, style, origin, gdi_family=None, gdi_style=None):
+    """Name the face STYLE of FAMILY. GDI knows only the styles Regular, Italic,
+    Bold and Bold Italic, so any other face needs a GDI family of its own."""
+    postscript = postscript_name(family, style)
     full = f'{family} {style}' if style != 'Regular' else family
+    names = {1: gdi_family or family, 2: gdi_style or style, 4: full, 6: postscript,
+             3: f'{postscript};{origin}'}
+    if (names[1], names[2]) != (family, style):
+        names.update({16: family, 17: style})
     name = font['name']
     for name_id in NAME_IDS:
         name.removeNames(nameID=name_id)
-    for name_id, value in ((1, family), (2, style), (4, full), (6, postscript),
-                           (3, f'{postscript};{origin}')):
+    for name_id, value in names.items():
         name.setName(value, name_id, 3, 1, 0x409)
         name.setName(value, name_id, 1, 0, 0)
     font.flavor = None  # a .woff input is saved as plain .ttf/.otf
-    # DSIG signs the unedited font; STAT would still name the original weight.
+    # DSIG signs the unedited font; STAT would still name the original style.
     for tag in ('DSIG', 'STAT'):
         if tag in font:
             del font[tag]
-    os2 = font['OS/2']
-    os2.usWeightClass = 700 if bold else 400
     # The family has one width, so it is normal within it. Left at Extended's 7,
     # Windows listed the faces as "Extended ..." under a family without the word.
-    os2.usWidthClass = 5
+    font['OS/2'].usWidthClass = 5
+    font['head'].macStyle &= ~(1 << 5 | 1 << 6)  # condensed, extended
+    if 'CFF ' in font:
+        cff = font['CFF '].cff
+        cff.fontNames = [postscript]
+        cff.topDictIndex[0].FamilyName, cff.topDictIndex[0].FullName = family, full
+
+
+def set_style(font, bold, italic):
+    os2 = font['OS/2']
+    os2.usWeightClass = 700 if bold else 400
     # fsSelection: bit 0 italic, 5 bold, 6 regular, 9 oblique.
     os2.fsSelection &= ~(1 << 0 | 1 << 5 | 1 << 6 | 1 << 9)
     os2.fsSelection |= (1 << 0 if italic else 0) | (1 << 5 if bold else 0)
@@ -157,46 +186,115 @@ def build(font, family, bold, italic, origin):
         os2.fsSelection |= 1 << 6
     font['head'].macStyle = (1 if bold else 0) | (2 if italic else 0)
     if 'CFF ' in font:
-        cff = font['CFF '].cff
-        top = cff.topDictIndex[0]
-        cff.fontNames = [postscript]
-        top.FamilyName, top.FullName = family, full
-        top.Weight = 'Bold' if bold else 'Regular'
+        font['CFF '].cff.topDictIndex[0].Weight = 'Bold' if bold else 'Regular'
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog='example: font-custom --name IosevkaTerm IosevkaTerm-{Light,Medium}{,Italic}.ttf')
-    parser.add_argument('--name', required=True, help='face name of the family to create, e.g. "Hasklug Custom"')
-    for slot, _, _ in SLOTS:
-        parser.add_argument(slot, type=Path, help='font file to use as ' + slot.lower().replace('_', ' '))
-    args = parser.parse_args()
-    family = args.name.strip()
-    if not NAME.fullmatch(family):
-        parser.error(f'--name {args.name!r}: use at most 31 ASCII letters, digits, spaces and . _ -')
-
-    paths = [getattr(args, slot) for slot, _, _ in SLOTS]
-    check([load(path) for path in paths], paths)
-    # Loaded afresh: fontTools would re-encode the layout tables check() read,
-    # while untouched ones are copied as they are.
+def four_faces(paths, family):
+    """Jobs for write() that make the four files one family."""
     fonts = [load(path) for path in paths]
-    targets = [Path(postscript_name(family, bold, italic)[1] + ('.otf' if 'CFF ' in font else '.ttf'))
-               for font, (_, bold, italic) in zip(fonts, SLOTS)]
-    clashes = [str(target) for target in targets if target.exists() and not is_build(load(target))]
+    check(fonts, paths)
+    jobs = []
+    for font, path, (_, bold, italic) in zip(fonts, paths, SLOTS):
+        style = ' '.join(filter(None, ('Bold' if bold else '', 'Italic' if italic else ''))) or 'Regular'
+
+        def edit(font, style=style, origin=path.stem, bold=bold, italic=italic):
+            rename(font, family, style, origin)
+            set_style(font, bold, italic)
+        jobs.append((path, target(font, family, style), edit))
+    return jobs
+
+
+def one_width(paths, width, family):
+    """Jobs for write() that make the files of one width a family, or a family
+    per original one if FAMILY is not given."""
+    jobs, seen, long_names = [], set(), set()
+    for path in paths:
+        font = load(path)
+        name = font['name']
+        # The GDI names (1, 2) may be abbreviated, so they are only a fallback.
+        original = name.getDebugName(16) or name.getDebugName(1)
+        style = name.getDebugName(17) or name.getDebugName(2)
+        gdi_style = name.getDebugName(2)
+        if not (original and style and gdi_style):
+            sys.exit(f'{path}: no family or style name')
+        seen.add(style)
+        words = style.split()
+        found = [word for word in words if word.lower() == width.lower()]
+        if found:
+            new_family = family or original.replace(' ', '') + found[0]
+            words = [word for word in words if word not in found]
+            extra = [word for word in words if word not in gdi_style.split() + ['Regular']]
+            gdi_family = ' '.join([new_family] + extra)
+            if len(gdi_family) > GDI_LIMIT:
+                gdi_family = ' '.join([new_family] + [SHORT.get(word.lower(), word) for word in extra])
+            if len(gdi_family) > GDI_LIMIT:
+                long_names.add(gdi_family)
+            new_style = ' '.join(words) or 'Regular'
+
+            def edit(font, names=(new_family, new_style, path.stem, gdi_family, gdi_style)):
+                rename(font, *names)
+            jobs.append((path, target(font, new_family, new_style), edit))
+        font.close()
+    if not jobs:
+        sys.exit(f'no file has the width {width!r} in its style name; styles: ' + ', '.join(sorted(seen)))
+    if long_names:
+        warn(f'Windows GDI cuts family names at {GDI_LIMIT} characters; set a shorter --name to use these there: '
+             + ', '.join(sorted(long_names)))
+    return jobs
+
+
+def write(jobs):
+    """Run (source, target, edit) jobs. Everything is checked and built before
+    the first file is written, so a failure leaves no partial family."""
+    sources = {}
+    for path, out, _ in jobs:
+        if out in sources:
+            sys.exit(f'{sources[out]} and {path} would both become {out}')
+        sources[out] = path
+    clashes = [str(out) for out in sources if out.exists() and not is_build(load(out))]
     if clashes:
         sys.exit('not font-custom builds, so not overwritten: ' + ', '.join(clashes)
                  + '\nchoose another --name or run in another directory')
-    # Build everything before writing, so a failure leaves no partial family.
     built = []
-    for font, path, (_, bold, italic) in zip(fonts, paths, SLOTS):
-        build(font, family, bold, italic, path.stem)
+    for path, out, edit in jobs:
+        # Loaded afresh: fontTools would re-encode the layout tables check() read,
+        # while untouched ones are copied as they are.
+        font = load(path)
+        edit(font)
         buffer = io.BytesIO()
         font.save(buffer)
-        built.append(buffer.getvalue())
-    for path, target, data in zip(paths, targets, built):
-        target.write_bytes(data)
-        print(f'{path} -> {target}')
+        font.close()
+        built.append((path, out, buffer.getvalue()))
+    for path, out, data in built:
+        out.write_bytes(data)
+        print(f'{path} -> {out}')
+
+
+def main():
+    slots = ' '.join(slot for slot, _, _ in SLOTS)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        usage=f'%(prog)s --name NAME {slots}\n       %(prog)s --width WIDTH [--name NAME] FILE...',
+        epilog='examples:\n'
+               '  font-custom --name "IosevkaTerm Custom" IosevkaTerm-{Light,Medium}{,Italic}.ttf\n'
+               '  font-custom --width Extended Iosevka-*.ttf')
+    parser.add_argument('--name', help='family to create, e.g. "Hasklug Custom"; '
+                        'with --width, the default is the original name plus the width')
+    parser.add_argument('--width', help='width to extract, as the style names spell it, e.g. Extended')
+    parser.add_argument('files', nargs='+', type=Path, metavar='FILE',
+                        help=f'font files; without --width exactly {slots}')
+    args = parser.parse_args()
+    family = args.name.strip() if args.name is not None else None
+    if family is not None and not NAME.fullmatch(family):
+        parser.error(f'--name {args.name!r}: use at most {GDI_LIMIT} ASCII letters, digits, spaces and . _ -')
+    if args.width is not None:
+        write(one_width(args.files, args.width.strip(), family))
+        return
+    if family is None:
+        parser.error('--name is required without --width')
+    if len(args.files) != len(SLOTS):
+        parser.error(f'{len(args.files)} files given; without --width exactly {len(SLOTS)} are needed: {slots}')
+    write(four_faces(args.files, family))
 
 
 if __name__ == '__main__':
