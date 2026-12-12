@@ -11,6 +11,9 @@ With --width, the faces of that width keep their weights and become a family
 named after the original one: "Iosevka Light Extended" is then style Light of
 family IosevkaExtended. Files of other widths are skipped.
 
+With --nerd, the glyphs of Symbols Nerd Font Mono that a face lacks are added,
+each scaled to one cell.
+
 See :help local-gui-font."""
 import argparse
 import io
@@ -18,7 +21,13 @@ import re
 import sys
 from pathlib import Path
 
+from fontTools.misc.transform import Transform
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.pens.transformPen import TransformPen
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont, TTLibError
+from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 
 # (argument, bold, italic) in command-line order.
 SLOTS = (('REGULAR', False, False), ('ITALIC', False, True),
@@ -32,6 +41,13 @@ NAME_IDS = (1, 2, 3, 4, 6, 16, 17, 21, 22)
 # Iosevka's own short forms, for family names over the GDI limit.
 SHORT = {'thin': 'Th', 'extralight': 'XLt', 'light': 'Lt', 'semilight': 'SmLt', 'medium': 'Md',
          'semibold': 'SmBd', 'extrabold': 'XBd', 'heavy': 'Hv', 'oblique': 'Obl'}
+# Powerline separators, stretched to fill the cell as font-patcher does, with
+# OVERLAP/1000 em into the neighbours against seams; other symbols keep their
+# aspect.
+STRETCH = range(0xE0B0, 0xE0D8)
+OVERLAP = 8
+# Tables tied to the glyph count, which --nerd changes.
+STALE = ('hdmx', 'LTSH', 'VDMX')
 
 
 def load(path):
@@ -136,6 +152,98 @@ def check(fonts, paths):
         for path, missing in ((paths[light], theirs - ours), (paths[heavy], ours - theirs)):
             if missing:
                 warn(f'{path}: lacks OpenType features ' + ' '.join(sorted(missing)))
+
+
+class Symbols:
+    """Symbols Nerd Font Mono, whose glyphs are each drawn in one square cell."""
+
+    def __init__(self, path):
+        font = load(path)
+        if 'glyf' not in font:
+            sys.exit(f'{path}: --nerd needs TrueType outlines')
+        cmap = font.getBestCmap()
+        widths = {font['hmtx'][glyph][0] for glyph in cmap.values()}
+        if len(widths) != 1:
+            sys.exit(f'{path}: not a monospaced symbol font, such as SymbolsNerdFontMono-Regular.ttf')
+        self.cmap, self.glyphs = cmap, font.getGlyphSet()
+        hhea = font['hhea']
+        self.width, self.top, self.bottom = widths.pop(), hhea.ascent, hhea.descent
+
+    def bounds(self, glyph):
+        pen = BoundsPen(self.glyphs)
+        self.glyphs[glyph].draw(pen)
+        return pen.bounds
+
+    def outline(self, glyph, transform):
+        recording = DecomposingRecordingPen(self.glyphs)
+        self.glyphs[glyph].draw(recording)
+        pen = TTGlyphPen(None)
+        recording.replay(TransformPen(pen, transform))
+        return pen.glyph()
+
+
+def add_symbols(font, symbols, path):
+    """Add the symbols FONT has no glyph for, scaled from the symbol cell to
+    FONT's cell, its advance by its line height: centred, or stretched across
+    it for the powerline separators."""
+    if 'glyf' not in font:
+        sys.exit(f'{path}: --nerd needs TrueType outlines')
+    cmap = font.getBestCmap()
+    widths = {font['hmtx'][cmap[c]][0] for c in range(0x20, 0x7f) if c in cmap}
+    if len(widths) != 1:
+        sys.exit(f'{path}: not a monospaced font')
+    width, hhea = widths.pop(), font['hhea']
+    top = hhea.ascent
+    bottom = top - (hhea.ascent - hhea.descent + hhea.lineGap)
+    new = sorted(set(symbols.cmap) - set(cmap))
+    order = font.getGlyphOrder()
+    if len(order) + len(new) > 0xFFFF:
+        sys.exit(f'{path}: {len(order)} glyphs leave no room for the {len(new)} symbols')
+
+    scale = width / symbols.width
+    uniform = (Transform()
+               .translate(width / 2, (top + bottom) / 2)
+               .scale(scale)
+               .translate(-symbols.width / 2, -(symbols.top + symbols.bottom) / 2))
+    overlap = OVERLAP * font['head'].unitsPerEm / 1000
+
+    def stretch(glyph):
+        """The separators sit in the symbol cell at widths of their own, so
+        their extent, not the cell, maps onto the cell's width."""
+        left, _, right, _ = symbols.bounds(glyph)
+        return (Transform()
+                .translate(-overlap, bottom)
+                .scale((width + 2 * overlap) / (right - left), (top - bottom) / (symbols.top - symbols.bottom))
+                .translate(-left, -symbols.bottom))
+    glyf, hmtx, names = font['glyf'], font['hmtx'], set(order)
+    copies, added = {}, {}  # symbol glyph -> glyph in FONT; code point -> glyph
+    for code in new:
+        source = symbols.cmap[code]
+        if source not in copies:
+            name = source
+            while name in names:
+                name += '.nf'
+            glyph = symbols.outline(source, stretch(source) if code in STRETCH else uniform)
+            glyph.recalcBounds(glyf)
+            glyf[name] = glyph  # appends to the glyph order
+            hmtx[name] = (width, getattr(glyph, 'xMin', 0))
+            names.add(name)
+            copies[source] = name
+        added[code] = copies[source]
+    tables = font['cmap'].tables
+    if any(code > 0xFFFF for code in added) and not font['cmap'].getcmap(3, 10):
+        table = CmapSubtable.newSubtable(12)
+        table.platformID, table.platEncID, table.language = 3, 10, 0
+        table.cmap = dict(cmap)
+        tables.append(table)
+    for table in tables:
+        if table.isUnicode() and table.format in (4, 12):
+            table.cmap.update((code, name) for code, name in added.items()
+                              if table.format == 12 or code <= 0xFFFF)
+    for tag in STALE:
+        if tag in font:
+            del font[tag]
+    font['OS/2'].recalcUnicodeRanges(font)
 
 
 def postscript_name(family, style):
@@ -243,8 +351,8 @@ def one_width(paths, width, family):
     return jobs
 
 
-def write(jobs):
-    """Run (source, target, edit) jobs. Everything is checked and built before
+def write(jobs, symbols=None):
+    """Run (source, target, edit) jobs, adding SYMBOLS if given. Everything is checked and built before
     the first file is written, so a failure leaves no partial family."""
     sources = {}
     for path, out, _ in jobs:
@@ -261,6 +369,8 @@ def write(jobs):
         # while untouched ones are copied as they are.
         font = load(path)
         edit(font)
+        if symbols:
+            add_symbols(font, symbols, path)
         buffer = io.BytesIO()
         font.save(buffer)
         font.close()
@@ -274,27 +384,33 @@ def main():
     slots = ' '.join(slot for slot, _, _ in SLOTS)
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-        usage=f'%(prog)s --name NAME {slots}\n       %(prog)s --width WIDTH [--name NAME] FILE...',
+        usage=f'%(prog)s [--nerd SYMBOLS] --name NAME {slots}\n'
+              '       %(prog)s [--nerd SYMBOLS] --width WIDTH [--name NAME] FILE...',
         epilog='examples:\n'
                '  font-custom --name "IosevkaTerm Custom" IosevkaTerm-{Light,Medium}{,Italic}.ttf\n'
-               '  font-custom --width Extended Iosevka-*.ttf')
+               '  font-custom --width Extended Iosevka-*.ttf\n'
+               '  font-custom --nerd SymbolsNerdFontMono-Regular.ttf --width Extended Iosevka-*.ttf')
     parser.add_argument('--name', help='family to create, e.g. "Hasklug Custom"; '
                         'with --width, the default is the original name plus the width')
     parser.add_argument('--width', help='width to extract, as the style names spell it, e.g. Extended')
+    parser.add_argument('--nerd', type=Path, metavar='SYMBOLS',
+                        help='add the icons of this Symbols Nerd Font Mono file, '
+                        'e.g. SymbolsNerdFontMono-Regular.ttf')
     parser.add_argument('files', nargs='+', type=Path, metavar='FILE',
                         help=f'font files; without --width exactly {slots}')
     args = parser.parse_args()
     family = args.name.strip() if args.name is not None else None
     if family is not None and not NAME.fullmatch(family):
         parser.error(f'--name {args.name!r}: use at most {GDI_LIMIT} ASCII letters, digits, spaces and . _ -')
+    symbols = Symbols(args.nerd) if args.nerd else None
     if args.width is not None:
-        write(one_width(args.files, args.width.strip(), family))
+        write(one_width(args.files, args.width.strip(), family), symbols)
         return
     if family is None:
         parser.error('--name is required without --width')
     if len(args.files) != len(SLOTS):
         parser.error(f'{len(args.files)} files given; without --width exactly {len(SLOTS)} are needed: {slots}')
-    write(four_faces(args.files, family))
+    write(four_faces(args.files, family), symbols)
 
 
 if __name__ == '__main__':
