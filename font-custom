@@ -12,7 +12,8 @@ named after the original one: "Iosevka Light Extended" is then style Light of
 family IosevkaExtended. Files of other widths are skipped.
 
 With --nerd, the glyphs of Symbols Nerd Font Mono that a face lacks are added,
-each scaled to one cell.
+each scaled to one cell, or with --nerd-width to a box that many cells wide,
+spilling into the next cell; the advance stays one cell.
 
 See :help local-gui-font."""
 import argparse
@@ -182,10 +183,11 @@ class Symbols:
         return pen.glyph()
 
 
-def add_symbols(font, symbols, path):
+def add_symbols(font, symbols, path, cells=1):
     """Add the symbols FONT has no glyph for, scaled from the symbol cell to
-    FONT's cell, its advance by its line height: centred, or stretched across
-    it for the powerline separators."""
+    FONT's cell, its advance by its line height: centred in a square box CELLS
+    wide that starts at the cell, or stretched across the cell for the
+    powerline separators."""
     if 'glyf' not in font:
         sys.exit(f'{path}: --nerd needs TrueType outlines')
     cmap = font.getBestCmap()
@@ -200,9 +202,10 @@ def add_symbols(font, symbols, path):
     if len(order) + len(new) > 0xFFFF:
         sys.exit(f'{path}: {len(order)} glyphs leave no room for the {len(new)} symbols')
 
-    scale = width / symbols.width
+    box = min(width * cells, top - bottom)
+    scale = box / symbols.width
     uniform = (Transform()
-               .translate(width / 2, (top + bottom) / 2)
+               .translate(max(box, width) / 2, (top + bottom) / 2)
                .scale(scale)
                .translate(-symbols.width / 2, -(symbols.top + symbols.bottom) / 2))
     overlap = OVERLAP * font['head'].unitsPerEm / 1000
@@ -351,8 +354,8 @@ def one_width(paths, width, family):
     return jobs
 
 
-def write(jobs, symbols=None):
-    """Run (source, target, edit) jobs, adding SYMBOLS if given. Everything is checked and built before
+def write(jobs, symbols=None, cells=1):
+    """Run (source, target, edit) jobs, adding SYMBOLS CELLS wide if given. Everything is checked and built before
     the first file is written, so a failure leaves no partial family."""
     sources = {}
     for path, out, _ in jobs:
@@ -370,7 +373,7 @@ def write(jobs, symbols=None):
         font = load(path)
         edit(font)
         if symbols:
-            add_symbols(font, symbols, path)
+            add_symbols(font, symbols, path, cells)
         buffer = io.BytesIO()
         font.save(buffer)
         font.close()
@@ -396,21 +399,26 @@ def main():
     parser.add_argument('--nerd', type=Path, metavar='SYMBOLS',
                         help='add the icons of this Symbols Nerd Font Mono file, '
                         'e.g. SymbolsNerdFontMono-Regular.ttf')
+    parser.add_argument('--nerd-width', type=float, default=1, metavar='CELLS',
+                        help='with --nerd, the width of the icons in cells, at most the line height, '
+                        'e.g. 1.6 for the size of Symbols Nerd Font Mono beside Iosevka Extended (default 1)')
     parser.add_argument('files', nargs='+', type=Path, metavar='FILE',
                         help=f'font files; without --width exactly {slots}')
     args = parser.parse_args()
     family = args.name.strip() if args.name is not None else None
     if family is not None and not NAME.fullmatch(family):
         parser.error(f'--name {args.name!r}: use at most {GDI_LIMIT} ASCII letters, digits, spaces and . _ -')
+    if not 0.5 <= args.nerd_width <= 3:
+        parser.error('--nerd-width: use 0.5 to 3 cells')
     symbols = Symbols(args.nerd) if args.nerd else None
     if args.width is not None:
-        write(one_width(args.files, args.width.strip(), family), symbols)
+        write(one_width(args.files, args.width.strip(), family), symbols, args.nerd_width)
         return
     if family is None:
         parser.error('--name is required without --width')
     if len(args.files) != len(SLOTS):
         parser.error(f'{len(args.files)} files given; without --width exactly {len(SLOTS)} are needed: {slots}')
-    write(four_faces(args.files, family), symbols)
+    write(four_faces(args.files, family), symbols, args.nerd_width)
 
 
 if __name__ == '__main__':
