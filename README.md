@@ -2,8 +2,32 @@
 
 [Iosevka](https://github.com/be5invis/Iosevka) with the icons of
 [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) built in,
-regrouped into families that GUIs which ask only for weight and slant can use:
-nvim-qt, gvim and Neovide, among others.
+regrouped into families that GUIs asking only for weight and slant can select.
+
+## Why
+
+**Iosevka need not be narrow.** By default its character cell is half an em:
+500 units per 1000. Its Extended width is 600, about the same as Menlo (602) and
+SF Mono (618). If you found Iosevka too narrow, try Extended. But stock Iosevka
+puts Extended in the style name, which the GUIs below can't ask for, so here it
+gets a family name of its own.
+
+**Some programs can't select style names.** Stock Iosevka names faces like
+"Iosevka Light Extended Italic". GUIs that ask only for a family, a weight and
+bold or italic can't get at them: nvim-qt, gvim and Neovide, among others. The
+families here have only weight and slant in their styles:
+
+- Soft and Firm make Light the Regular, and Medium or SemiBold the Bold, so the
+  GUI's bold gets a matching pair.
+- IosevkaExtended and IosevkaTermExtended hold every weight of the Extended
+  width under their own family name.
+
+**Some programs have no fallback font.** gvim, nvim-qt and Windows Terminal
+before 1.21 use one font and look nowhere else for a glyph it lacks. They can't
+pair Iosevka with Symbols Nerd Font, so the icons are built in. They are scaled
+to 1.6 cells, spilling into the next one; the advance stays one cell.
+
+## Families
 
 | Family | Regular / Bold |
 |---|---|
@@ -11,8 +35,10 @@ nvim-qt, gvim and Neovide, among others.
 | Iosevka Firm, IosevkaExtended Firm, IosevkaTerm Firm, IosevkaTermExtended Firm | Light / SemiBold |
 | IosevkaExtended, IosevkaTermExtended | every weight of the Extended width |
 
-The icons are scaled to 1.6 cells, spilling into the next one; the advance stays
-one cell.
+The Term families keep arrows and other symbols to one cell, which suits
+terminals and editors. Give the app the family name as written above, for
+example `IosevkaTermExtended Soft`. In gvim on Windows that is
+`set guifont=IosevkaTermExtended_Soft:h12`.
 
 ## Install
 
