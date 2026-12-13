@@ -1,0 +1,119 @@
+# Build the families with font-build and publish them as a release whose tag
+# names its inputs: v<Iosevka>-nf<Nerd Fonts>-<commit of the scripts>. A run
+# whose tag already has a release does nothing, unless forced.
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if the release exists
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 5 * * 1'
+  push:
+    branches: [main]
+    paths: [font-custom, font-build, .github/workflows/build.yml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FORCE: ${{ inputs.force || false }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve inputs
+        id: inputs
+        run: |
+          iosevka=$(gh api repos/be5invis/Iosevka/releases/latest --jq .tag_name)
+          nerd=$(gh api repos/ryanoasis/nerd-fonts/releases/latest --jq .tag_name)
+          scripts=$(git log -1 --format=%h --abbrev=7 -- font-custom font-build)
+          tag="v${iosevka#v}-nf${nerd#v}-$scripts"
+          echo "iosevka=${iosevka#v}" "nerd=$nerd" "tag=$tag" | tr ' ' '\n' >>"$GITHUB_OUTPUT"
+          if gh release view "$tag" >/dev/null 2>&1 && [ "$FORCE" != true ]; then
+            echo "skip=true" >>"$GITHUB_OUTPUT"
+            echo "$tag is released already" >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Cache downloads
+        if: ${{ !steps.inputs.outputs.skip }}
+        uses: actions/cache@v6
+        with:
+          path: dl
+          key: dl-${{ steps.inputs.outputs.iosevka }}-${{ steps.inputs.outputs.nerd }}
+
+      - name: Download Iosevka and Symbols Nerd Font Mono
+        if: ${{ !steps.inputs.outputs.skip }}
+        env:
+          IOSEVKA: ${{ steps.inputs.outputs.iosevka }}
+          NERD: ${{ steps.inputs.outputs.nerd }}
+        run: |
+          mkdir -p dl src
+          for pkg in Iosevka IosevkaTerm; do
+            zip=PkgTTF-$pkg-$IOSEVKA.zip
+            [ -f "dl/$zip" ] || gh release download "v$IOSEVKA" -R be5invis/Iosevka -p "$zip" -D dl
+            unzip -q -o "dl/$zip" -d "src/$pkg"
+          done
+          [ -f dl/NerdFontsSymbolsOnly.zip ] ||
+            gh release download "$NERD" -R ryanoasis/nerd-fonts -p NerdFontsSymbolsOnly.zip -D dl
+          unzip -q -o dl/NerdFontsSymbolsOnly.zip SymbolsNerdFontMono-Regular.ttf -d .
+          gh api "repos/be5invis/Iosevka/contents/LICENSE.md?ref=v$IOSEVKA" \
+            -H 'Accept: application/vnd.github.raw' >LICENSE-Iosevka.md
+
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        if: ${{ !steps.inputs.outputs.skip }}
+        with:
+          run-install: false
+
+      - name: Build
+        if: ${{ !steps.inputs.outputs.skip }}
+        run: ./font-build src SymbolsNerdFontMono-Regular.ttf out
+
+      - name: Package
+        if: ${{ !steps.inputs.outputs.skip }}
+        run: |
+          mkdir zips
+          for dir in out/*/; do
+            family=$(basename "$dir")
+            cp LICENSE-Iosevka.md "$dir/LICENSE.md"
+            (cd "$dir" && zip -q -9 "../../zips/$family.zip" *.ttf LICENSE.md)
+          done
+          ls -l zips
+
+      - name: Release
+        if: ${{ !steps.inputs.outputs.skip }}
+        env:
+          TAG: ${{ steps.inputs.outputs.tag }}
+          IOSEVKA: ${{ steps.inputs.outputs.iosevka }}
+          NERD: ${{ steps.inputs.outputs.nerd }}
+        run: |
+          fonttools=$(pixi exec --spec fonttools python -c 'import fontTools; print(fontTools.version)')
+          {
+            echo "Iosevka $IOSEVKA with the icons of Symbols Nerd Font Mono $NERD,"
+            echo "built by font-build at $(git log -1 --format=%h -- font-custom font-build) with fonttools $fonttools."
+            echo
+            echo '- *Soft*: Light and Medium as Regular and Bold'
+            echo '- *Firm*: Light and SemiBold as Regular and Bold'
+            echo '- IosevkaExtended, IosevkaTermExtended: every weight of the Extended width'
+          } >notes.md
+          gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$TAG" zips/*.zip --title "$TAG" --notes-file notes.md --target "$GITHUB_SHA"
+
+      - name: Prune old releases
+        if: ${{ !steps.inputs.outputs.skip }}
+        run: |
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq 'sort_by(.createdAt) | reverse | .[3:] | .[].tagName' |
+            while read -r tag; do gh release delete "$tag" --cleanup-tag --yes; done

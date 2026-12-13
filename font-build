@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Build the Iosevka families of this repo with font-custom, all with the icons of
+# Symbols Nerd Font Mono built in. SRC holds the stock faces of PkgTTF-Iosevka and
+# PkgTTF-IosevkaTerm, at any depth; each family goes to OUTDIR/<family>/:
+#   <Base> Soft    Light and Medium as Regular and Bold
+#   <Base> Firm    Light and SemiBold as Regular and Bold
+#   IosevkaExtended, IosevkaTermExtended    every weight of the Extended width
+# where <Base> is Iosevka, IosevkaExtended, IosevkaTerm or IosevkaTermExtended.
+set -euo pipefail
+
+if [ $# -ne 3 ]; then
+  echo "usage: ${0##*/} SRC SYMBOLS OUTDIR" >&2
+  echo "  SRC      folder with the unzipped PkgTTF-Iosevka and PkgTTF-IosevkaTerm faces" >&2
+  echo "  SYMBOLS  SymbolsNerdFontMono-Regular.ttf from NerdFontsSymbolsOnly.zip" >&2
+  exit 2
+fi
+[ -d "$1" ] || { echo "$1: no such folder" >&2; exit 1; }
+[ -f "$2" ] || { echo "$2: no such file" >&2; exit 1; }
+abs() { (cd "$(dirname "$1")" && echo "$PWD/$(basename "$1")"); }
+src=$(abs "$1") symbols=$(abs "$2") out=$3
+font_custom=$(abs "$(dirname "$0")/font-custom")
+nerd=(--nerd "$symbols" --nerd-width 1.6)
+mkdir -p "$out" && out=$(abs "$out")
+
+# The single file named $1 under SRC.
+face() {
+  local found
+  found=$(find "$src" -name "$1" -type f)
+  case $found in
+    '') echo "$1: not found under $src" >&2; return 1 ;;
+    *$'\n'*) echo "$1: found more than once under $src" >&2; return 1 ;;
+  esac
+  echo "$found"
+}
+
+# As many families at a time as there are CPUs.
+jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+pids=() dirs=() done=0 status=0
+
+# Wait for the oldest family still building and report it.
+reap() {
+  local dir=${dirs[$done]}
+  if wait "${pids[$done]}"; then
+    echo "built ${dir##*/}: $(find "$dir" -name '*.ttf' | wc -l | tr -d ' ') faces"
+  else
+    echo "failed ${dir##*/}:" >&2; cat "$dir.log" >&2; status=1
+  fi
+  done=$((done + 1))
+}
+
+# family(DIR, font-custom arguments...): build into OUTDIR/DIR, logging to DIR.log.
+family() {
+  local dir=$out/$1; shift
+  [ $((${#pids[@]} - done)) -lt "$jobs" ] || reap
+  rm -rf "$dir" && mkdir "$dir"
+  (cd "$dir" && "$font_custom" "${nerd[@]}" "$@") >"$dir.log" 2>&1 &
+  pids+=($!) dirs+=("$dir")
+}
+
+# Four-file families: the Regular, Italic, Bold and Bold Italic faces of NAME.
+for base in Iosevka IosevkaExtended IosevkaTerm IosevkaTermExtended; do
+  case $base in
+    Iosevka) prefix=Iosevka- ;;
+    IosevkaExtended) prefix=Iosevka-Extended ;;
+    IosevkaTerm) prefix=IosevkaTerm- ;;
+    IosevkaTermExtended) prefix=IosevkaTerm-Extended ;;
+  esac
+  for pair in Soft:Medium Firm:SemiBold; do
+    name=${pair%%:*} bold=${pair#*:} files=()
+    for style in Light LightItalic "$bold" "${bold}Italic"; do
+      file=$(face "$prefix$style.ttf")
+      files+=("$file")
+    done
+    family "$base$name" --name "$base $name" "${files[@]}"
+  done
+done
+
+# Width families: every weight of the Extended faces, under their own name.
+for base in Iosevka IosevkaTerm; do
+  files=()
+  while IFS= read -r file; do files+=("$file"); done \
+    < <(find "$src" -name "$base-Extended*.ttf" -type f | sort)
+  [ ${#files[@]} -gt 0 ] || { echo "$base-Extended*.ttf: not found under $src" >&2; exit 1; }
+  family "${base}Extended" --name "${base}Extended" --width Extended "${files[@]}"
+done
+
+while [ "$done" -lt ${#pids[@]} ]; do reap; done
+exit $status

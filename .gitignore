@@ -1,0 +1,8 @@
+*.ttf
+*.otf
+*.zip
+*.log
+out/
+src/
+dl/
+zips/
