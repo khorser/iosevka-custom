@@ -71,6 +71,8 @@ jobs:
           unzip -q -o dl/NerdFontsSymbolsOnly.zip SymbolsNerdFontMono-Regular.ttf -d .
           gh api "repos/be5invis/Iosevka/contents/LICENSE.md?ref=v$IOSEVKA" \
             -H 'Accept: application/vnd.github.raw' >LICENSE-Iosevka.md
+          gh api "repos/ryanoasis/nerd-fonts/contents/LICENSE?ref=$NERD" \
+            -H 'Accept: application/vnd.github.raw' >LICENSE-NerdFonts
 
       - uses: prefix-dev/setup-pixi@v0.11.3
         if: ${{ !steps.inputs.outputs.skip }}
@@ -88,7 +90,8 @@ jobs:
           for dir in out/*/; do
             family=$(basename "$dir")
             cp LICENSE-Iosevka.md "$dir/LICENSE.md"
-            (cd "$dir" && zip -q -9 "../../zips/$family.zip" *.ttf LICENSE.md)
+            cp LICENSE-NerdFonts "$dir/LICENSE-NerdFonts"
+            (cd "$dir" && zip -q -9 "../../zips/$family.zip" *.ttf LICENSE.md LICENSE-NerdFonts)
           done
           ls -l zips
 

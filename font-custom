@@ -390,7 +390,7 @@ def main():
         usage=f'%(prog)s [--nerd SYMBOLS] --name NAME {slots}\n'
               '       %(prog)s [--nerd SYMBOLS] --width WIDTH [--name NAME] FILE...',
         epilog='examples:\n'
-               '  font-custom --name "IosevkaTerm Custom" IosevkaTerm-{Light,Medium}{,Italic}.ttf\n'
+               '  font-custom --name "IosevkaTerm Soft" IosevkaTerm-{Light,Medium}{,Italic}.ttf\n'
                '  font-custom --width Extended Iosevka-*.ttf\n'
                '  font-custom --nerd SymbolsNerdFontMono-Regular.ttf --width Extended Iosevka-*.ttf')
     parser.add_argument('--name', help='family to create, e.g. "Hasklug Custom"; '

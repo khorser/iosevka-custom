@@ -22,7 +22,7 @@ for example with `gh`:
 
 ```sh
 gh release download -R khorser/iosevka-custom -p 'IosevkaTermSoft.zip'
-unzip IosevkaTermSoft.zip -x LICENSE.md -d ~/Library/Fonts   # Linux: ~/.local/share/fonts, then fc-cache -f
+unzip IosevkaTermSoft.zip '*.ttf' -d ~/Library/Fonts   # Linux: ~/.local/share/fonts, then fc-cache -f
 ```
 
 On Windows, select the unzipped .ttf files in Explorer and choose Install.
@@ -46,6 +46,6 @@ see `./font-custom --help`.
 
 ## License
 
-The fonts are under the SIL Open Font License 1.1, as Iosevka is; each zip
-holds the license. The icons keep the licenses of their sets, listed in the
+The fonts are under the SIL Open Font License 1.1, as Iosevka is. The icons keep the licenses of their sets, listed in the
 [Nerd Fonts license](https://github.com/ryanoasis/nerd-fonts/blob/master/LICENSE).
+Each zip holds both licenses.
