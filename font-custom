@@ -9,7 +9,9 @@ bold weight.
 
 With --width, the faces of that width keep their weights and become a family
 named after the original one: "Iosevka Light Extended" is then style Light of
-family IosevkaExtended. Files of other widths are skipped.
+family IosevkaExtended. Files of other widths are skipped. --width Normal takes
+the faces with no width in their style names; it needs --name, since the
+original name would shadow the stock family.
 
 With --nerd, the glyphs of Symbols Nerd Font Mono that a face lacks are added,
 each scaled to one cell, or with --nerd-width to a box that many cells wide,
@@ -40,6 +42,10 @@ NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9 ._-]{0,30}')
 # PostScript name, typographic family/style, WWS family/style.
 NAME_IDS = (1, 2, 3, 4, 6, 16, 17, 21, 22)
 # Iosevka's own short forms, for family names over the GDI limit.
+# Width words of style names; a face with none of them is of width Normal.
+WIDTHS = {'ultracondensed', 'extracondensed', 'condensed', 'semicondensed', 'semiextended', 'extended',
+          'extraextended', 'ultraextended', 'semiexpanded', 'expanded', 'extraexpanded', 'ultraexpanded',
+          'narrow', 'wide', 'compressed'}
 SHORT = {'thin': 'Th', 'extralight': 'XLt', 'light': 'Lt', 'semilight': 'SmLt', 'medium': 'Md',
          'semibold': 'SmBd', 'extrabold': 'XBd', 'heavy': 'Hv', 'oblique': 'Obl'}
 # Powerline separators, stretched to fill the cell as font-patcher does, with
@@ -330,7 +336,10 @@ def one_width(paths, width, family):
             sys.exit(f'{path}: no family or style name')
         seen.add(style)
         words = style.split()
-        found = [word for word in words if word.lower() == width.lower()]
+        if width.lower() == 'normal':
+            found = [] if any(word.lower() in WIDTHS for word in words) else ['']
+        else:
+            found = [word for word in words if word.lower() == width.lower()]
         if found:
             new_family = family or original.replace(' ', '') + found[0]
             words = [word for word in words if word not in found]
@@ -392,10 +401,13 @@ def main():
         epilog='examples:\n'
                '  font-custom --name "IosevkaTerm Soft" IosevkaTerm-{Light,Medium}{,Italic}.ttf\n'
                '  font-custom --width Extended Iosevka-*.ttf\n'
-               '  font-custom --nerd SymbolsNerdFontMono-Regular.ttf --width Extended Iosevka-*.ttf')
+               '  font-custom --nerd SymbolsNerdFontMono-Regular.ttf --width Extended Iosevka-*.ttf\n'
+               '  font-custom --nerd SymbolsNerdFontMono-Regular.ttf --width Normal --name "Iosevka Nerd" '
+               'Iosevka-*.ttf')
     parser.add_argument('--name', help='family to create, e.g. "Hasklug Custom"; '
                         'with --width, the default is the original name plus the width')
-    parser.add_argument('--width', help='width to extract, as the style names spell it, e.g. Extended')
+    parser.add_argument('--width', help='width to extract, as the style names spell it, e.g. Extended, '
+                        'or Normal for the faces with no width in their style names')
     parser.add_argument('--nerd', type=Path, metavar='SYMBOLS',
                         help='add the icons of this Symbols Nerd Font Mono file, '
                         'e.g. SymbolsNerdFontMono-Regular.ttf')
@@ -411,6 +423,8 @@ def main():
     if not 0.5 <= args.nerd_width <= 3:
         parser.error('--nerd-width: use 0.5 to 3 cells')
     symbols = Symbols(args.nerd) if args.nerd else None
+    if args.width is not None and args.width.strip().lower() == 'normal' and family is None:
+        parser.error('--width Normal needs --name: the original name would shadow the stock family')
     if args.width is not None:
         write(one_width(args.files, args.width.strip(), family), symbols, args.nerd_width)
         return

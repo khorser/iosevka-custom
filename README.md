@@ -25,7 +25,9 @@ families here have only weight and slant in their styles:
 **Some programs have no fallback font.** gvim, nvim-qt and Windows Terminal
 before 1.21 use one font and look nowhere else for a glyph it lacks. They can't
 pair Iosevka with Symbols Nerd Font, so the icons are built in. They are scaled
-to 1.6 cells, spilling into the next one; the advance stays one cell.
+to 1.6 cells, spilling into the next one; the advance stays one cell. Iosevka
+Nerd and IosevkaTerm Nerd are stock Iosevka, every weight of the normal width,
+with just the icons added, under a name that doesn't shadow a stock install.
 
 ## Families
 
@@ -34,9 +36,11 @@ to 1.6 cells, spilling into the next one; the advance stays one cell.
 | Iosevka Soft, IosevkaExtended Soft, IosevkaTerm Soft, IosevkaTermExtended Soft | Light / Medium |
 | Iosevka Firm, IosevkaExtended Firm, IosevkaTerm Firm, IosevkaTermExtended Firm | Light / SemiBold |
 | IosevkaExtended, IosevkaTermExtended | every weight of the Extended width |
+| Iosevka Nerd, IosevkaTerm Nerd | every weight of the normal width |
 
-The Term families keep arrows and other symbols to one cell, which suits
-terminals and editors. Give the app the family name as written above, for
+Soft and Firm are for programs that can't choose the weight of bold; the others
+are for programs that can pick weights by style. The Term families keep arrows
+and other symbols to one cell, which suits terminals and editors. Give the app the family name as written above, for
 example `IosevkaTermExtended Soft`. In gvim on Windows that is
 `set guifont=IosevkaTermExtended_Soft:h12`.
 
@@ -44,7 +48,8 @@ example `IosevkaTermExtended Soft`. In gvim on Windows that is
 
 Download the zips of the families from the
 [latest release](https://github.com/khorser/iosevka-custom/releases/latest),
-for example with `gh`:
+whose notes list every zip with its family, width and weights. A zip is named
+after its family without spaces. For example, with `gh`:
 
 ```sh
 gh release download -R khorser/iosevka-custom -p 'IosevkaTermSoft.zip'

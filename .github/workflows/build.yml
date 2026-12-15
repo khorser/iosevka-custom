@@ -106,11 +106,35 @@ jobs:
           {
             echo "Iosevka $IOSEVKA with the icons of Symbols Nerd Font Mono $NERD,"
             echo "built by font-build at $(git log -1 --format=%h -- font-custom font-build) with fonttools $fonttools."
-            echo
-            echo '- *Soft*: Light and Medium as Regular and Bold'
-            echo '- *Firm*: Light and SemiBold as Regular and Bold'
-            echo '- IosevkaExtended, IosevkaTermExtended: every weight of the Extended width'
           } >notes.md
+          cat >>notes.md <<'EOF'
+
+          Each zip holds one family. All have the icons, scaled to 1.6 cells.
+          Soft and Firm are special builds with a Bold lighter than stock, for apps
+          that can't choose the weight of bold, such as nvim-qt, gvim and Neovide.
+          The others keep every weight, for apps that can pick them by style. The
+          Term families keep arrows and other symbols to one cell, which suits
+          terminals and editors.
+
+          | Zip | Family | Width | Regular / Bold |
+          |---|---|---|---|
+          | IosevkaNerd.zip | Iosevka Nerd | Normal | every weight, as in stock Iosevka |
+          | IosevkaTermNerd.zip | IosevkaTerm Nerd | Normal | every weight, as in stock Iosevka |
+          | IosevkaExtended.zip | IosevkaExtended | Extended | every weight |
+          | IosevkaTermExtended.zip | IosevkaTermExtended | Extended | every weight |
+          | IosevkaSoft.zip | Iosevka Soft | Normal | Light / Medium |
+          | IosevkaTermSoft.zip | IosevkaTerm Soft | Normal | Light / Medium |
+          | IosevkaExtendedSoft.zip | IosevkaExtended Soft | Extended | Light / Medium |
+          | IosevkaTermExtendedSoft.zip | IosevkaTermExtended Soft | Extended | Light / Medium |
+          | IosevkaFirm.zip | Iosevka Firm | Normal | Light / SemiBold |
+          | IosevkaTermFirm.zip | IosevkaTerm Firm | Normal | Light / SemiBold |
+          | IosevkaExtendedFirm.zip | IosevkaExtended Firm | Extended | Light / SemiBold |
+          | IosevkaTermExtendedFirm.zip | IosevkaTermExtended Firm | Extended | Light / SemiBold |
+          EOF
+          # The table must name every zip.
+          for zip in zips/*.zip; do
+            grep -qF "| ${zip#zips/} |" notes.md || { echo "notes.md lacks ${zip#zips/}" >&2; exit 1; }
+          done
           gh release delete "$TAG" --cleanup-tag --yes 2>/dev/null || true
           gh release create "$TAG" zips/*.zip --title "$TAG" --notes-file notes.md --target "$GITHUB_SHA"
 

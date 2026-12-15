@@ -5,6 +5,7 @@
 #   <Base> Soft    Light and Medium as Regular and Bold
 #   <Base> Firm    Light and SemiBold as Regular and Bold
 #   IosevkaExtended, IosevkaTermExtended    every weight of the Extended width
+#   Iosevka Nerd, IosevkaTerm Nerd    every weight of the normal width
 # where <Base> is Iosevka, IosevkaExtended, IosevkaTerm or IosevkaTermExtended.
 set -euo pipefail
 
@@ -82,6 +83,16 @@ for base in Iosevka IosevkaTerm; do
     < <(find "$src" -name "$base-Extended*.ttf" -type f | sort)
   [ ${#files[@]} -gt 0 ] || { echo "$base-Extended*.ttf: not found under $src" >&2; exit 1; }
   family "${base}Extended" --name "${base}Extended" --width Extended "${files[@]}"
+done
+
+# Nerd families: every weight of the normal width, styles as in stock Iosevka,
+# under a name that doesn't shadow it. Extended faces are skipped by --width.
+for base in Iosevka IosevkaTerm; do
+  files=()
+  while IFS= read -r file; do files+=("$file"); done \
+    < <(find "$src" -name "$base-*.ttf" -type f | sort)
+  [ ${#files[@]} -gt 0 ] || { echo "$base-*.ttf: not found under $src" >&2; exit 1; }
+  family "${base}Nerd" --name "$base Nerd" --width Normal "${files[@]}"
 done
 
 while [ "$done" -lt ${#pids[@]} ]; do reap; done
