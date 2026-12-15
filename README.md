@@ -14,7 +14,7 @@ gets a family name of its own.
 
 **Some programs can't select style names.** Stock Iosevka names faces like
 "Iosevka Light Extended Italic". GUIs that ask only for a family, a weight and
-bold or italic can't get at them: nvim-qt, gvim and Neovide, among others. The
+bold or italic can't get at them: nvim-qt and gvim, among others. The
 families here have only weight and slant in their styles:
 
 - Soft and Firm make Light the Regular, and Medium or SemiBold the Bold, so the

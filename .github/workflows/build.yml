@@ -111,7 +111,7 @@ jobs:
 
           Each zip holds one family. All have the icons, scaled to 1.6 cells.
           Soft and Firm are special builds with a Bold lighter than stock, for apps
-          that can't choose the weight of bold, such as nvim-qt, gvim and Neovide.
+          that can't choose the weight of bold, such as nvim-qt and gvim.
           The others keep every weight, for apps that can pick them by style. The
           Term families keep arrows and other symbols to one cell, which suits
           terminals and editors.
