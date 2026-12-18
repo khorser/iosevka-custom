@@ -49,6 +49,8 @@ example `IosevkaTermExtended Soft Mono`. In the Mono families every character
 advances by one cell; wider glyphs, such as the arrows of the non-Term
 families, spill into the next cell like the icons. They are for Qt programs on
 Linux, nvim-qt among them, which take none of the other families as fixed pitch.
+They have no Oblique faces, whose names would pass the 31 characters Windows
+GDI allows; Italic has the same slant.
 
 ## nvim-qt on Linux
 

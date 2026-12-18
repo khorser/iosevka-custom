@@ -135,10 +135,10 @@ jobs:
           | IosevkaTermFirm.zip | IosevkaTerm Firm | Normal | Light / SemiBold |
           | IosevkaExtendedFirm.zip | IosevkaExtended Firm | Extended | Light / SemiBold |
           | IosevkaTermExtendedFirm.zip | IosevkaTermExtended Firm | Extended | Light / SemiBold |
-          | IosevkaNerdMono.zip | Iosevka Nerd Mono | Normal | every weight, as in stock Iosevka |
-          | IosevkaTermNerdMono.zip | IosevkaTerm Nerd Mono | Normal | every weight, as in stock Iosevka |
-          | IosevkaExtendedMono.zip | IosevkaExtended Mono | Extended | every weight |
-          | IosevkaTermExtendedMono.zip | IosevkaTermExtended Mono | Extended | every weight |
+          | IosevkaNerdMono.zip | Iosevka Nerd Mono | Normal | every weight, as in stock Iosevka, but no Oblique |
+          | IosevkaTermNerdMono.zip | IosevkaTerm Nerd Mono | Normal | every weight, as in stock Iosevka, but no Oblique |
+          | IosevkaExtendedMono.zip | IosevkaExtended Mono | Extended | every weight, no Oblique |
+          | IosevkaTermExtendedMono.zip | IosevkaTermExtended Mono | Extended | every weight, no Oblique |
           | IosevkaSoftMono.zip | Iosevka Soft Mono | Normal | Light / Medium |
           | IosevkaTermSoftMono.zip | IosevkaTerm Soft Mono | Normal | Light / Medium |
           | IosevkaExtendedSoftMono.zip | IosevkaExtended Soft Mono | Extended | Light / Medium |

@@ -9,7 +9,7 @@
 # where <Base> is Iosevka, IosevkaExtended, IosevkaTerm or IosevkaTermExtended.
 # Each family also gets a strict-mono twin, "<family> Mono" in OUTDIR/<family>Mono/,
 # built with font-custom --mono: every advance one cell, as fontconfig and Qt on
-# Linux (nvim-qt) need to take it as fixed pitch.
+# Linux (nvim-qt) need to take it as fixed pitch. The twins have no Oblique faces.
 set -euo pipefail
 
 if [ $# -ne 3 ]; then
@@ -62,11 +62,16 @@ build() {
 }
 
 # family(DIR, NAME, font-custom arguments...): family NAME in OUTDIR/DIR, and its
-# strict-mono twin, NAME Mono, in OUTDIR/DIRMono.
+# strict-mono twin, NAME Mono, in OUTDIR/DIRMono. The twin leaves out the Oblique
+# faces: with Mono added, GDI names such as "IosevkaTermExtended Mono SmBd Obl"
+# pass Windows' 31 characters, and Italic has the same slant.
 family() {
-  local dir=$1 name=$2; shift 2
+  local dir=$1 name=$2 arg mono=(); shift 2
   build "$dir" --name "$name" "$@"
-  build "${dir}Mono" --name "$name Mono" --mono "$@"
+  for arg in "$@"; do
+    case $arg in *Oblique.ttf) ;; *) mono+=("$arg") ;; esac
+  done
+  build "${dir}Mono" --name "$name Mono" --mono "${mono[@]}"
 }
 
 # Four-file families: the Regular, Italic, Bold and Bold Italic faces of NAME.
