@@ -116,6 +116,11 @@ jobs:
           Term families keep arrows and other symbols to one cell, which suits
           terminals and editors.
 
+          Each family has a Mono twin whose every advance is one cell, wider glyphs
+          spilling into the next cell like the icons. fontconfig, and so Qt on Linux,
+          takes only these as fixed pitch: nvim-qt on Linux or WSL refuses the others
+          unless forced with `:GuiFont!`.
+
           | Zip | Family | Width | Regular / Bold |
           |---|---|---|---|
           | IosevkaNerd.zip | Iosevka Nerd | Normal | every weight, as in stock Iosevka |
@@ -130,6 +135,18 @@ jobs:
           | IosevkaTermFirm.zip | IosevkaTerm Firm | Normal | Light / SemiBold |
           | IosevkaExtendedFirm.zip | IosevkaExtended Firm | Extended | Light / SemiBold |
           | IosevkaTermExtendedFirm.zip | IosevkaTermExtended Firm | Extended | Light / SemiBold |
+          | IosevkaNerdMono.zip | Iosevka Nerd Mono | Normal | every weight, as in stock Iosevka |
+          | IosevkaTermNerdMono.zip | IosevkaTerm Nerd Mono | Normal | every weight, as in stock Iosevka |
+          | IosevkaExtendedMono.zip | IosevkaExtended Mono | Extended | every weight |
+          | IosevkaTermExtendedMono.zip | IosevkaTermExtended Mono | Extended | every weight |
+          | IosevkaSoftMono.zip | Iosevka Soft Mono | Normal | Light / Medium |
+          | IosevkaTermSoftMono.zip | IosevkaTerm Soft Mono | Normal | Light / Medium |
+          | IosevkaExtendedSoftMono.zip | IosevkaExtended Soft Mono | Extended | Light / Medium |
+          | IosevkaTermExtendedSoftMono.zip | IosevkaTermExtended Soft Mono | Extended | Light / Medium |
+          | IosevkaFirmMono.zip | Iosevka Firm Mono | Normal | Light / SemiBold |
+          | IosevkaTermFirmMono.zip | IosevkaTerm Firm Mono | Normal | Light / SemiBold |
+          | IosevkaExtendedFirmMono.zip | IosevkaExtended Firm Mono | Extended | Light / SemiBold |
+          | IosevkaTermExtendedFirmMono.zip | IosevkaTermExtended Firm Mono | Extended | Light / SemiBold |
           EOF
           # The table must name every zip.
           for zip in zips/*.zip; do

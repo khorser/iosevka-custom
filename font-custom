@@ -17,6 +17,11 @@ With --nerd, the glyphs of Symbols Nerd Font Mono that a face lacks are added,
 each scaled to one cell, or with --nerd-width to a box that many cells wide,
 spilling into the next cell; the advance stays one cell.
 
+With --mono, every glyph with an advance other than zero or one cell gets one
+cell, a wider outline spilling into the next cell like the icons. fontconfig
+rates a font with advances of more than one width "dual" or "proportional", not
+"mono", and Qt on Linux, nvim-qt with it, then refuses it as not fixed pitch.
+
 See :help local-gui-font."""
 import argparse
 import io
@@ -255,6 +260,29 @@ def add_symbols(font, symbols, path, cells=1):
     font['OS/2'].recalcUnicodeRanges(font)
 
 
+def make_mono(font, path):
+    """Make every advance one cell or zero; the outlines stay as they are. hhea
+    and OS/2 then report one cell as the widest and the average advance, which
+    nvim-qt checks."""
+    cmap, hmtx = font.getBestCmap(), font['hmtx']
+    widths = {hmtx[cmap[c]][0] for c in range(0x20, 0x7f) if c in cmap}
+    if len(widths) != 1:
+        sys.exit(f'{path}: not a monospaced font')
+    width = widths.pop()
+    for glyph, (advance, lsb) in hmtx.metrics.items():
+        if advance and advance != width:
+            hmtx.metrics[glyph] = (width, lsb)
+    # hhea is recompiled only if loaded, so its maximum is set here.
+    font['hhea'].advanceWidthMax = width
+    os2 = font['OS/2']
+    os2.recalcAvgCharWidth(font)
+    os2.panose.bProportion = 9  # monospaced
+    font['post'].isFixedPitch = 1
+    for tag in STALE:
+        if tag in font:
+            del font[tag]
+
+
 def postscript_name(family, style):
     return family.replace(' ', '') + '-' + style.replace(' ', '')
 
@@ -363,9 +391,9 @@ def one_width(paths, width, family):
     return jobs
 
 
-def write(jobs, symbols=None, cells=1):
-    """Run (source, target, edit) jobs, adding SYMBOLS CELLS wide if given. Everything is checked and built before
-    the first file is written, so a failure leaves no partial family."""
+def write(jobs, symbols=None, cells=1, mono=False):
+    """Run (source, target, edit) jobs, adding SYMBOLS CELLS wide if given and making every advance one cell if
+    MONO. Everything is checked and built before the first file is written, so a failure leaves no partial family."""
     sources = {}
     for path, out, _ in jobs:
         if out in sources:
@@ -383,6 +411,8 @@ def write(jobs, symbols=None, cells=1):
         edit(font)
         if symbols:
             add_symbols(font, symbols, path, cells)
+        if mono:
+            make_mono(font, path)
         buffer = io.BytesIO()
         font.save(buffer)
         font.close()
@@ -396,14 +426,15 @@ def main():
     slots = ' '.join(slot for slot, _, _ in SLOTS)
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-        usage=f'%(prog)s [--nerd SYMBOLS] --name NAME {slots}\n'
-              '       %(prog)s [--nerd SYMBOLS] --width WIDTH [--name NAME] FILE...',
+        usage=f'%(prog)s [--nerd SYMBOLS] [--mono] --name NAME {slots}\n'
+              '       %(prog)s [--nerd SYMBOLS] [--mono] --width WIDTH [--name NAME] FILE...',
         epilog='examples:\n'
                '  font-custom --name "IosevkaTerm Soft" IosevkaTerm-{Light,Medium}{,Italic}.ttf\n'
                '  font-custom --width Extended Iosevka-*.ttf\n'
                '  font-custom --nerd SymbolsNerdFontMono-Regular.ttf --width Extended Iosevka-*.ttf\n'
                '  font-custom --nerd SymbolsNerdFontMono-Regular.ttf --width Normal --name "Iosevka Nerd" '
-               'Iosevka-*.ttf')
+               'Iosevka-*.ttf\n'
+               '  font-custom --mono --name "IosevkaTerm Soft Mono" IosevkaTerm-{Light,Medium}{,Italic}.ttf')
     parser.add_argument('--name', help='family to create, e.g. "Hasklug Custom"; '
                         'with --width, the default is the original name plus the width')
     parser.add_argument('--width', help='width to extract, as the style names spell it, e.g. Extended, '
@@ -414,6 +445,9 @@ def main():
     parser.add_argument('--nerd-width', type=float, default=1, metavar='CELLS',
                         help='with --nerd, the width of the icons in cells, at most the line height, '
                         'e.g. 1.6 for the size of Symbols Nerd Font Mono beside Iosevka Extended (default 1)')
+    parser.add_argument('--mono', action='store_true',
+                        help='make every advance one cell or zero, so that fontconfig, and Qt on Linux '
+                        'with it, take the font as fixed pitch')
     parser.add_argument('files', nargs='+', type=Path, metavar='FILE',
                         help=f'font files; without --width exactly {slots}')
     args = parser.parse_args()
@@ -426,13 +460,13 @@ def main():
     if args.width is not None and args.width.strip().lower() == 'normal' and family is None:
         parser.error('--width Normal needs --name: the original name would shadow the stock family')
     if args.width is not None:
-        write(one_width(args.files, args.width.strip(), family), symbols, args.nerd_width)
+        write(one_width(args.files, args.width.strip(), family), symbols, args.nerd_width, args.mono)
         return
     if family is None:
         parser.error('--name is required without --width')
     if len(args.files) != len(SLOTS):
         parser.error(f'{len(args.files)} files given; without --width exactly {len(SLOTS)} are needed: {slots}')
-    write(four_faces(args.files, family), symbols, args.nerd_width)
+    write(four_faces(args.files, family), symbols, args.nerd_width, args.mono)
 
 
 if __name__ == '__main__':

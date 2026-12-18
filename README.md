@@ -44,6 +44,21 @@ and other symbols to one cell, which suits terminals and editors. Give the app t
 example `IosevkaTermExtended Soft`. In gvim on Windows that is
 `set guifont=IosevkaTermExtended_Soft:h12`.
 
+Each family also comes as a Mono twin: the same name with ` Mono` added, for
+example `IosevkaTermExtended Soft Mono`. In the Mono families every character
+advances by one cell; wider glyphs, such as the arrows of the non-Term
+families, spill into the next cell like the icons. They are for Qt programs on
+Linux, nvim-qt among them, which take none of the other families as fixed pitch.
+
+## nvim-qt on Linux
+
+Qt on Linux takes a font as fixed pitch only if fontconfig rates it mono, with
+every advance alike. Iosevka has some glyphs two cells wide, so fontconfig rates
+stock Iosevka and the non-Mono families here dual width, and
+`:GuiFont IosevkaTermExtended Soft:h12` fails with "is not a fixed pitch font".
+Use a Mono family, `:GuiFont IosevkaTermExtended Soft Mono:h12`, or skip the
+check with a bang: `:GuiFont! IosevkaTermExtended Soft:h12`.
+
 ## Install
 
 Download the zips of the families from the

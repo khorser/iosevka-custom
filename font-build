@@ -7,6 +7,9 @@
 #   IosevkaExtended, IosevkaTermExtended    every weight of the Extended width
 #   Iosevka Nerd, IosevkaTerm Nerd    every weight of the normal width
 # where <Base> is Iosevka, IosevkaExtended, IosevkaTerm or IosevkaTermExtended.
+# Each family also gets a strict-mono twin, "<family> Mono" in OUTDIR/<family>Mono/,
+# built with font-custom --mono: every advance one cell, as fontconfig and Qt on
+# Linux (nvim-qt) need to take it as fixed pitch.
 set -euo pipefail
 
 if [ $# -ne 3 ]; then
@@ -49,13 +52,21 @@ reap() {
   done=$((done + 1))
 }
 
-# family(DIR, font-custom arguments...): build into OUTDIR/DIR, logging to DIR.log.
-family() {
+# build(DIR, font-custom arguments...): build into OUTDIR/DIR, logging to DIR.log.
+build() {
   local dir=$out/$1; shift
   [ $((${#pids[@]} - done)) -lt "$jobs" ] || reap
   rm -rf "$dir" && mkdir "$dir"
   (cd "$dir" && "$font_custom" "${nerd[@]}" "$@") >"$dir.log" 2>&1 &
   pids+=($!) dirs+=("$dir")
+}
+
+# family(DIR, NAME, font-custom arguments...): family NAME in OUTDIR/DIR, and its
+# strict-mono twin, NAME Mono, in OUTDIR/DIRMono.
+family() {
+  local dir=$1 name=$2; shift 2
+  build "$dir" --name "$name" "$@"
+  build "${dir}Mono" --name "$name Mono" --mono "$@"
 }
 
 # Four-file families: the Regular, Italic, Bold and Bold Italic faces of NAME.
@@ -72,7 +83,7 @@ for base in Iosevka IosevkaExtended IosevkaTerm IosevkaTermExtended; do
       file=$(face "$prefix$style.ttf")
       files+=("$file")
     done
-    family "$base$name" --name "$base $name" "${files[@]}"
+    family "$base$name" "$base $name" "${files[@]}"
   done
 done
 
@@ -82,7 +93,7 @@ for base in Iosevka IosevkaTerm; do
   while IFS= read -r file; do files+=("$file"); done \
     < <(find "$src" -name "$base-Extended*.ttf" -type f | sort)
   [ ${#files[@]} -gt 0 ] || { echo "$base-Extended*.ttf: not found under $src" >&2; exit 1; }
-  family "${base}Extended" --name "${base}Extended" --width Extended "${files[@]}"
+  family "${base}Extended" "${base}Extended" --width Extended "${files[@]}"
 done
 
 # Nerd families: every weight of the normal width, styles as in stock Iosevka,
@@ -92,7 +103,7 @@ for base in Iosevka IosevkaTerm; do
   while IFS= read -r file; do files+=("$file"); done \
     < <(find "$src" -name "$base-*.ttf" -type f | sort)
   [ ${#files[@]} -gt 0 ] || { echo "$base-*.ttf: not found under $src" >&2; exit 1; }
-  family "${base}Nerd" --name "$base Nerd" --width Normal "${files[@]}"
+  family "${base}Nerd" "$base Nerd" --width Normal "${files[@]}"
 done
 
 while [ "$done" -lt ${#pids[@]} ]; do reap; done
