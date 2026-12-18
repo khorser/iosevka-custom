@@ -29,6 +29,15 @@ to 1.6 cells, spilling into the next one; the advance stays one cell. Iosevka
 Nerd and IosevkaTerm Nerd are stock Iosevka, every weight of the normal width,
 with just the icons added, under a name that doesn't shadow a stock install.
 
+**HarfBuzz drops long feature lists.** It gives each OpenType feature with a
+value above 1, such as `cv42=15`, bits of a 32-bit glyph mask in tag order,
+and silently drops the features that no longer fit. A dozen `cv##=N` settings
+then work only in part in the programs that shape with it, Ghostty on Linux
+and its Windows port noctty among them; CoreText and DirectWrite have no such
+limit. IosevkaTerm Envy has one choice of variants frozen in by
+`font-custom --freeze`, so it needs no features at all. It has no icons, as
+Ghostty draws them itself.
+
 ## Families
 
 | Family | Regular / Bold |
@@ -37,6 +46,7 @@ with just the icons added, under a name that doesn't shadow a stock install.
 | Iosevka Firm, IosevkaExtended Firm, IosevkaTerm Firm, IosevkaTermExtended Firm | Light / SemiBold |
 | IosevkaExtended, IosevkaTermExtended | every weight of the Extended width |
 | Iosevka Nerd, IosevkaTerm Nerd | every weight of the normal width |
+| IosevkaTerm Envy | every weight of the normal width, variants frozen in (`ENVY` in font-build) |
 
 Soft and Firm are for programs that can't choose the weight of bold; the others
 are for programs that can pick weights by style. The Term families keep arrows
@@ -44,7 +54,7 @@ and other symbols to one cell, which suits terminals and editors. Give the app t
 example `IosevkaTermExtended Soft`. In gvim on Windows that is
 `set guifont=IosevkaTermExtended_Soft:h12`.
 
-Each family also comes as a Mono twin: the same name with ` Mono` added, for
+Each family but Envy also comes as a Mono twin: the same name with ` Mono` added, for
 example `IosevkaTermExtended Soft Mono`. In the Mono families every character
 advances by one cell; wider glyphs, such as the arrows of the non-Term
 families, spill into the next cell like the icons. They are for Qt programs on
@@ -80,7 +90,7 @@ release. The tag names the inputs: `v<Iosevka>-nf<Nerd Fonts>-<commit>`.
 
 ## Build
 
-[pixi](https://pixi.sh) fetches fonttools on first use.
+[pixi](https://pixi.sh) fetches fonttools and uharfbuzz on first use.
 
 ```sh
 ./font-build SRC SymbolsNerdFontMono-Regular.ttf OUTDIR

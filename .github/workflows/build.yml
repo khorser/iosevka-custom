@@ -109,14 +109,17 @@ jobs:
           } >notes.md
           cat >>notes.md <<'EOF'
 
-          Each zip holds one family. All have the icons, scaled to 1.6 cells.
+          Each zip holds one family. All but Envy have the icons, scaled to 1.6 cells.
           Soft and Firm are special builds with a Bold lighter than stock, for apps
           that can't choose the weight of bold, such as nvim-qt and gvim.
           The others keep every weight, for apps that can pick them by style. The
           Term families keep arrows and other symbols to one cell, which suits
           terminals and editors.
 
-          Each family has a Mono twin whose every advance is one cell, wider glyphs
+          IosevkaTerm Envy is IosevkaTerm with ss10 and a set of cv## variants frozen
+          in, for terminals that shape with HarfBuzz, which drops long cv##=N lists.
+
+          Each family but Envy has a Mono twin whose every advance is one cell, wider glyphs
           spilling into the next cell like the icons. fontconfig, and so Qt on Linux,
           takes only these as fixed pitch: nvim-qt on Linux or WSL refuses the others
           unless forced with `:GuiFont!`.
@@ -147,6 +150,7 @@ jobs:
           | IosevkaTermFirmMono.zip | IosevkaTerm Firm Mono | Normal | Light / SemiBold |
           | IosevkaExtendedFirmMono.zip | IosevkaExtended Firm Mono | Extended | Light / SemiBold |
           | IosevkaTermExtendedFirmMono.zip | IosevkaTermExtended Firm Mono | Extended | Light / SemiBold |
+          | IosevkaTermEnvy.zip | IosevkaTerm Envy | Normal | every weight, variants frozen in, no icons |
           EOF
           # The table must name every zip.
           for zip in zips/*.zip; do

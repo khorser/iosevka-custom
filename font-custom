@@ -1,4 +1,4 @@
-#!/usr/bin/env -S pixi exec --spec fonttools --spec python python
+#!/usr/bin/env -S pixi exec --spec fonttools --spec uharfbuzz --spec python python
 """Copy font files into a new family whose style names hold only weight and
 slant, all that some GUIs can ask for. The files go to the current directory as
 <family without spaces>-<Style>.ttf or .otf.
@@ -22,12 +22,23 @@ cell, a wider outline spilling into the next cell like the icons. fontconfig
 rates a font with advances of more than one width "dual" or "proportional", not
 "mono", and Qt on Linux, nvim-qt with it, then refuses it as not fixed pitch.
 
+With --freeze, OpenType features take effect for good: each character maps to
+the glyphs the features choose, so the font looks that way with no features
+asked for. HarfBuzz, which Ghostty on Linux and Windows shapes with, gives each
+feature of a value above 1 bits of a 32-bit mask and silently drops those that
+no longer fit, so a long cv##=N list works there only in part. A character the
+features split into a base and marks, as Iosevka's do with accented letters,
+gets a composite glyph of them. The layout tables stay, so other features can
+still be asked for.
+
 See :help local-gui-font."""
 import argparse
 import io
 import re
 import sys
 from pathlib import Path
+
+import uharfbuzz as hb
 
 from fontTools.misc.transform import Transform
 from fontTools.pens.boundsPen import BoundsPen
@@ -36,6 +47,7 @@ from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont, TTLibError
 from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphComponent
 
 # (argument, bold, italic) in command-line order.
 SLOTS = (('REGULAR', False, False), ('ITALIC', False, True),
@@ -58,7 +70,12 @@ SHORT = {'thin': 'Th', 'extralight': 'XLt', 'light': 'Lt', 'semilight': 'SmLt', 
 # aspect.
 STRETCH = range(0xE0B0, 0xE0D8)
 OVERLAP = 8
-# Tables tied to the glyph count, which --nerd changes.
+# A --freeze feature: an optional + or -, a tag of four characters and an
+# optional =VALUE, as HarfBuzz and Ghostty write them.
+FEATURE = re.compile(r'([+-]?)([A-Za-z0-9]{4})(?:=(\d+))?')
+# GlyphComponent flag: round the offset to the pixel grid.
+ROUND_XY_TO_GRID = 0x4
+# Tables tied to the glyph count, which --nerd and --freeze change.
 STALE = ('hdmx', 'LTSH', 'VDMX')
 
 
@@ -260,6 +277,116 @@ def add_symbols(font, symbols, path, cells=1):
     font['OS/2'].recalcUnicodeRanges(font)
 
 
+def parse_features(text):
+    """FEATURES such as "ss10,cv01=2,-calt" as {tag: value}."""
+    features = {}
+    for item in filter(None, (part.strip() for part in text.split(','))):
+        match = FEATURE.fullmatch(item)
+        if not match:
+            raise ValueError(f'{item!r}: not a feature such as ss10, -calt or cv01=2')
+        sign, tag, value = match.groups()
+        if sign and value is not None:
+            raise ValueError(f'{item!r}: give a sign or a value, not both')
+        features[tag] = 0 if sign == '-' else int(value) if value is not None else 1
+    if not features:
+        raise ValueError('no features given')
+    return features
+
+
+def freeze(font, path, features):
+    """Map each character of FONT, read from PATH, to the glyphs HarfBuzz
+    shapes it into with FEATURES. Features of value 0 or 1 cost HarfBuzz no mask
+    bits and are shaped together, the baseline; each feature of a higher value
+    is shaped on top of the baseline alone, so that none is dropped."""
+    if 'glyf' not in font:
+        sys.exit(f'{path}: --freeze needs TrueType outlines')
+    tags = {record.FeatureTag for record in font['GSUB'].table.FeatureList.FeatureRecord} if 'GSUB' in font else set()
+    missing = set(features) - tags
+    if missing:
+        sys.exit(f'{path}: no OpenType feature ' + ' '.join(sorted(missing)))
+    order, cmap = font.getGlyphOrder(), font.getBestCmap()
+    shaper = hb.Font(hb.Face(hb.Blob(path.read_bytes())))
+
+    def shape(code, chosen):
+        buffer = hb.Buffer()
+        buffer.add_codepoints([code])
+        buffer.guess_segment_properties()
+        hb.shape(shaper, buffer, chosen)
+        return tuple((order[info.codepoint], pos.x_advance, pos.x_offset, pos.y_offset)
+                     for info, pos in zip(buffer.glyph_infos, buffer.glyph_positions))
+
+    codes = sorted(cmap)
+    plain = {code: shape(code, {}) for code in codes}
+    common = {tag: value for tag, value in features.items() if value <= 1}
+    baseline = {code: shape(code, common) for code in codes}
+    result, changed_by = dict(baseline), {}
+    for tag, value in features.items():
+        if value <= 1:
+            continue
+        names = set()
+        for code in codes:
+            glyphs = shape(code, {**common, tag: value})
+            if glyphs == baseline[code]:
+                continue
+            if code in changed_by:
+                # Two features may change different parts, as cv01 and cv04
+                # do the 1 and the 4 of ¼, but not the same part.
+                merged, before = list(result[code]), baseline[code]
+                if len(glyphs) != len(before) or len(merged) != len(before):
+                    sys.exit(f'{path}: {changed_by[code]} and {tag}={value} split U+{code:04X} differently')
+                for i, (new, old) in enumerate(zip(glyphs, before)):
+                    if new != old:
+                        if merged[i] not in (old, new):
+                            sys.exit(f'{path}: {changed_by[code]} and {tag}={value} both change U+{code:04X}')
+                        merged[i] = new
+                glyphs = tuple(merged)
+            result[code], changed_by[code] = glyphs, f'{tag}={value}'
+            names.update(name for name, *_ in glyphs)
+        # Iosevka names a variant after its number: g.cv42-15, uni0423.VAAB-4.
+        if not any(name.endswith(f'-{value}') for name in names):
+            sys.exit(f'{path}: {tag}={value} dropped: it makes no glyph named *-{value}')
+
+    glyf, hmtx, taken = font['glyf'], font['hmtx'], set(order)
+    remap, composed = {}, 0
+    for code in codes:
+        glyphs = result[code]
+        if glyphs == plain[code]:
+            continue
+        if len(glyphs) == 1:
+            remap[code] = glyphs[0][0]
+            continue
+        width = sum(advance for _, advance, _, _ in glyphs)
+        if width != hmtx[cmap[code]][0]:
+            warn(f'{path}: U+{code:04X} shapes {width} units wide, its glyph {hmtx[cmap[code]][0]}; left as it is')
+            continue
+        name = cmap[code] + '.frz'
+        while name in taken:
+            name += '.frz'
+        composite, x = Glyph(), 0
+        composite.numberOfContours, composite.components = -1, []
+        for part, advance, dx, dy in glyphs:
+            component = GlyphComponent()
+            component.glyphName, component.x, component.y = part, x + dx, dy
+            component.flags = ROUND_XY_TO_GRID
+            composite.components.append(component)
+            x += advance
+        glyf[name] = composite  # appends to the glyph order
+        composite.recalcBounds(glyf)
+        hmtx[name] = (width, getattr(composite, 'xMin', 0))
+        taken.add(name)
+        remap[code] = name
+        composed += 1
+    if len(font.getGlyphOrder()) > 0xFFFF:
+        sys.exit(f'{path}: --freeze leaves more than {0xFFFF} glyphs')
+    for table in font['cmap'].tables:
+        if table.isUnicode() and table.format in (4, 12):
+            table.cmap.update((code, name) for code, name in remap.items() if code in table.cmap)
+    for tag in STALE:
+        if tag in font:
+            del font[tag]
+    print(f'{path}: --freeze gives {len(remap) - composed} characters other glyphs and {composed} composites')
+
+
 def make_mono(font, path):
     """Make every advance one cell or zero; the outlines stay as they are. hhea
     and OS/2 then report one cell as the widest and the average advance, which
@@ -391,9 +518,9 @@ def one_width(paths, width, family):
     return jobs
 
 
-def write(jobs, symbols=None, cells=1, mono=False):
-    """Run (source, target, edit) jobs, adding SYMBOLS CELLS wide if given and making every advance one cell if
-    MONO. Everything is checked and built before the first file is written, so a failure leaves no partial family."""
+def write(jobs, symbols=None, cells=1, mono=False, frozen=None):
+    """Run (source, target, edit) jobs, freezing the FROZEN features if given, adding SYMBOLS CELLS wide if given and
+    making every advance one cell if MONO. Everything is checked and built before the first file is written, so a failure leaves no partial family."""
     sources = {}
     for path, out, _ in jobs:
         if out in sources:
@@ -409,6 +536,8 @@ def write(jobs, symbols=None, cells=1, mono=False):
         # while untouched ones are copied as they are.
         font = load(path)
         edit(font)
+        if frozen:
+            freeze(font, path, frozen)
         if symbols:
             add_symbols(font, symbols, path, cells)
         if mono:
@@ -426,15 +555,17 @@ def main():
     slots = ' '.join(slot for slot, _, _ in SLOTS)
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-        usage=f'%(prog)s [--nerd SYMBOLS] [--mono] --name NAME {slots}\n'
-              '       %(prog)s [--nerd SYMBOLS] [--mono] --width WIDTH [--name NAME] FILE...',
+        usage=f'%(prog)s [--freeze FEATURES] [--nerd SYMBOLS] [--mono] --name NAME {slots}\n'
+              '       %(prog)s [--freeze FEATURES] [--nerd SYMBOLS] [--mono] --width WIDTH [--name NAME] FILE...',
         epilog='examples:\n'
                '  font-custom --name "IosevkaTerm Soft" IosevkaTerm-{Light,Medium}{,Italic}.ttf\n'
                '  font-custom --width Extended Iosevka-*.ttf\n'
                '  font-custom --nerd SymbolsNerdFontMono-Regular.ttf --width Extended Iosevka-*.ttf\n'
                '  font-custom --nerd SymbolsNerdFontMono-Regular.ttf --width Normal --name "Iosevka Nerd" '
                'Iosevka-*.ttf\n'
-               '  font-custom --mono --name "IosevkaTerm Soft Mono" IosevkaTerm-{Light,Medium}{,Italic}.ttf')
+               '  font-custom --mono --name "IosevkaTerm Soft Mono" IosevkaTerm-{Light,Medium}{,Italic}.ttf\n'
+               '  font-custom --freeze ss10,cv01=2,cv42=15 --width Normal --name "IosevkaTerm Envy" '
+               'IosevkaTerm-*.ttf')
     parser.add_argument('--name', help='family to create, e.g. "Hasklug Custom"; '
                         'with --width, the default is the original name plus the width')
     parser.add_argument('--width', help='width to extract, as the style names spell it, e.g. Extended, '
@@ -448,6 +579,9 @@ def main():
     parser.add_argument('--mono', action='store_true',
                         help='make every advance one cell or zero, so that fontconfig, and Qt on Linux '
                         'with it, take the font as fixed pitch')
+    parser.add_argument('--freeze', metavar='FEATURES',
+                        help='OpenType features to apply for good, comma-separated as in HarfBuzz and Ghostty, '
+                        'e.g. ss10,cv01=2,cv42=15; only TrueType faces')
     parser.add_argument('files', nargs='+', type=Path, metavar='FILE',
                         help=f'font files; without --width exactly {slots}')
     args = parser.parse_args()
@@ -457,16 +591,20 @@ def main():
     if not 0.5 <= args.nerd_width <= 3:
         parser.error('--nerd-width: use 0.5 to 3 cells')
     symbols = Symbols(args.nerd) if args.nerd else None
+    try:
+        frozen = parse_features(args.freeze) if args.freeze is not None else None
+    except ValueError as error:
+        parser.error(f'--freeze: {error}')
     if args.width is not None and args.width.strip().lower() == 'normal' and family is None:
         parser.error('--width Normal needs --name: the original name would shadow the stock family')
     if args.width is not None:
-        write(one_width(args.files, args.width.strip(), family), symbols, args.nerd_width, args.mono)
+        write(one_width(args.files, args.width.strip(), family), symbols, args.nerd_width, args.mono, frozen)
         return
     if family is None:
         parser.error('--name is required without --width')
     if len(args.files) != len(SLOTS):
         parser.error(f'{len(args.files)} files given; without --width exactly {len(SLOTS)} are needed: {slots}')
-    write(four_faces(args.files, family), symbols, args.nerd_width, args.mono)
+    write(four_faces(args.files, family), symbols, args.nerd_width, args.mono, frozen)
 
 
 if __name__ == '__main__':

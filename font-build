@@ -6,8 +6,10 @@
 #   <Base> Firm    Light and SemiBold as Regular and Bold
 #   IosevkaExtended, IosevkaTermExtended    every weight of the Extended width
 #   Iosevka Nerd, IosevkaTerm Nerd    every weight of the normal width
+#   IosevkaTerm Envy    every weight of the normal width, variants frozen in,
+#                       no icons and no Mono twin
 # where <Base> is Iosevka, IosevkaExtended, IosevkaTerm or IosevkaTermExtended.
-# Each family also gets a strict-mono twin, "<family> Mono" in OUTDIR/<family>Mono/,
+# All but Envy have the icons, and each of them also gets a strict-mono twin, "<family> Mono" in OUTDIR/<family>Mono/,
 # built with font-custom --mono: every advance one cell, as fontconfig and Qt on
 # Linux (nvim-qt) need to take it as fixed pitch. The twins have no Oblique faces.
 set -euo pipefail
@@ -57,7 +59,7 @@ build() {
   local dir=$out/$1; shift
   [ $((${#pids[@]} - done)) -lt "$jobs" ] || reap
   rm -rf "$dir" && mkdir "$dir"
-  (cd "$dir" && "$font_custom" "${nerd[@]}" "$@") >"$dir.log" 2>&1 &
+  (cd "$dir" && "$font_custom" "$@") >"$dir.log" 2>&1 &
   pids+=($!) dirs+=("$dir")
 }
 
@@ -67,11 +69,11 @@ build() {
 # pass Windows' 31 characters, and Italic has the same slant.
 family() {
   local dir=$1 name=$2 arg mono=(); shift 2
-  build "$dir" --name "$name" "$@"
+  build "$dir" "${nerd[@]}" --name "$name" "$@"
   for arg in "$@"; do
     case $arg in *Oblique.ttf) ;; *) mono+=("$arg") ;; esac
   done
-  build "${dir}Mono" --name "$name Mono" --mono "${mono[@]}"
+  build "${dir}Mono" "${nerd[@]}" --name "$name Mono" --mono "${mono[@]}"
 }
 
 # Four-file families: the Regular, Italic, Bold and Bold Italic faces of NAME.
@@ -110,6 +112,34 @@ for base in Iosevka IosevkaTerm; do
   [ ${#files[@]} -gt 0 ] || { echo "$base-*.ttf: not found under $src" >&2; exit 1; }
   family "${base}Nerd" "$base Nerd" --width Normal "${files[@]}"
 done
+
+# Envy: IosevkaTerm with the variants below frozen in by font-custom --freeze,
+# for HarfBuzz-based terminals (Ghostty on Linux, noctty on Windows): HarfBuzz
+# drops cv##=N features once their values fill its 32-bit glyph mask, so the
+# list can't be given there as features. The numbers are those of Iosevka 34;
+# a release that renumbers them makes --freeze stop, as it checks every feature
+# yields its variant. No icons, since Ghostty draws Nerd symbols itself.
+ENVY=ss10       # Envy Code R style
+ENVY+=,VSAH=1   # { }
+ENVY+=,VAAB=4   # Cyrillic У
+ENVY+=,VAAC=4   # Cyrillic у
+ENVY+=,cv01=2   # 1
+ENVY+=,cv04=7   # 4
+ENVY+=,cv17=20  # G
+ENVY+=,cv20=2   # J
+ENVY+=,cv37=10  # b
+ENVY+=,cv39=11  # d
+ENVY+=,cv42=15  # g
+ENVY+=,cv47=14  # l
+ENVY+=,cv48=45  # m
+ENVY+=,cv49=18  # n
+ENVY+=,cv50=8   # p
+ENVY+=,cv51=25  # q
+ENVY+=,cv55=14  # u
+files=()
+while IFS= read -r file; do files+=("$file"); done \
+  < <(find "$src" -name "IosevkaTerm-*.ttf" -type f | sort)
+build IosevkaTermEnvy --freeze "$ENVY" --width Normal --name "IosevkaTerm Envy" "${files[@]}"
 
 while [ "$done" -lt ${#pids[@]} ]; do reap; done
 exit $status
